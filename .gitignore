@@ -6,3 +6,7 @@ node_modules/
 DerivedData/
 xcuserdata/
 *.xcuserstate
+
+# inflow run data
+.claude/inflow-runs/
+.claude/worktrees/
