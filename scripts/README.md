@@ -50,4 +50,20 @@ tests the server. The server wrapper clears `CONVOKE_TEST_KOKORO_URL` and
 smokes stay opt-in. The Apple runner similarly excludes optional audio checks.
 Run those separately using the instructions in the server and iOS READMEs.
 
+## Start the server for UAT (macOS)
+
+```bash
+/path/to/convoke/scripts/start-uat-server.sh
+```
+
+Runs `swift run ConvokeServer serve` bound to the Mac's Tailscale IPv4 address
+(`tailscale ip -4`) on port 8080, never `0.0.0.0`. Defaults:
+`CONVOKE_AGENT_BASE_URL=http://localhost:11434/v1` and
+`CONVOKE_AGENT_MODEL=llama3.2`; values already in the environment win. A
+non-empty `CONVOKE_BIND_HOST` is kept instead of asking Tailscale; the script
+exits with an error if no address is available. If `CONVOKE_KOKORO_URL` is set
+(optionally with `CONVOKE_KOKORO_VOICE`) it is passed through; otherwise the
+macOS system voice is used. It prints these settings before starting. It does
+not start Docker, Ollama or the agent endpoint.
+
 All scripts stop on failure. Existing CI workflows remain unchanged.
