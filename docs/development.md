@@ -21,6 +21,8 @@ Finish the voice flow using the existing OpenAI-compatible chat endpoint (for ex
 ## Mac setup
 
 1. Find the Mac's numeric Tailscale IP: `tailscale ip -4`.
+**Shortcut for steps 2-3:** with the agent endpoint (and optionally the Kokoro sidecar and `CONVOKE_KOKORO_URL`) already running, run `scripts/start-uat-server.sh` from anywhere. It binds to the Tailscale address and prints the settings; see `scripts/README.md`. The manual steps below remain as reference.
+
 2. Start the agent endpoint and the server in separate Rex terminals, not tmux. See `server/README.md` for the localhost-only sidecar and variables:
 
    ```sh
