@@ -67,7 +67,7 @@ On Linux, the portable command in the guide runs a limited controller/validator/
 
 December 10, 2026 (owner-reported, main at or after `05845eb`): the server-loss retest passed with the failure message. The Kokoro/sidecar-loss retest remains waived.
 
-The owner-reported server-loss and sidecar-loss failures are recorded in [PR 60](https://github.com/markdlabrecque/convoke/pull/60). Both visible-feedback retests were waived for [Slice 4 closure](https://github.com/markdlabrecque/convoke/issues/25); neither passed on a new build. Software tests do not establish physical iPhone behavior. If the owner separately chooses to revisit the checks on a development build:
+The owner-reported server-loss and sidecar-loss failures are recorded in [PR 60](https://github.com/markdlabrecque/convoke/pull/60). Both visible-feedback retests were waived at [Slice 4 closure](https://github.com/markdlabrecque/convoke/issues/25); neither had passed on a new build at that point. The December 10, 2026 owner-reported UAT later recorded the server-loss retest as Pass; the Kokoro-loss retest remains waived. Software tests do not establish physical iPhone behavior. If the owner separately chooses to revisit the checks on a development build:
 
 1. During partial playback, separately exercise development server loss and speech sidecar loss. For each, check for a content-free error, disconnected/inactive state, stopped capture and playback, and no automatic recovery.
 2. Restore services and tap Start conversation to connect and start a fresh turn. Separately, check that Connect alone still reaches Ready without listening. Confirm intentional End, Disconnect and backgrounding do not create a false error.
