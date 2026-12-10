@@ -12,6 +12,8 @@ The [development guide](development.md#physical-checklist-and-results) contains 
 
 **Later disposition:** [Slice 4](https://github.com/markdlabrecque/convoke/issues/25) was closed at the owner's request with exceptions. Real interruption and route changes remain unverified. The failure-message fix shipped in [#85](https://github.com/markdlabrecque/convoke/issues/85), but the physical server-loss and Kokoro-loss retests were waived, not passed. The original results below are unchanged.
 
+**December 10, 2026 UAT:** Owner-reported on a physical iPhone, on main at or after `05845eb`, with the server started by `scripts/start-uat-server.sh` and Ollama (OpenAI-compatible endpoint) on the Mac. Pass: basic voice loop; Start, End, Disconnect and accessible status and controls ([#101](https://github.com/markdlabrecque/convoke/issues/101)); Action Button shortcut ([#100](https://github.com/markdlabrecque/convoke/issues/100), merged in [#102](https://github.com/markdlabrecque/convoke/pull/102)); audio-route change mid-conversation (speaker, wired headphones, Bluetooth); server loss partway through a reply, with the [#85](https://github.com/markdlabrecque/convoke/issues/85) disconnect message. Waived by owner, not passed: real phone-call interruption (the owner cannot trigger an incoming call and will file a bug if problems appear). Unchanged: the Kokoro-loss retest remains waived. The November 16 rows below are unchanged, and no device identifiers or transcripts were recorded.
+
 ## Environment and provenance
 
 | Field | Session value / evidence |
