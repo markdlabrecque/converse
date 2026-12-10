@@ -13,7 +13,7 @@ cd ios/Convoke
 xcodegen generate
 ```
 
-For the complete Mac/Tailscale setup, recorded automated results, and physical-iPhone acceptance checklist, see [`docs/development.md`](../../docs/development.md). The [November 16 physical session](../../docs/slice-4-30-device-session.md) records owner-reported passes and remaining discrepancies. Issue #30 is closed at owner request with real interruption/route tests deferred, not fully accepted.
+For the complete Mac/Tailscale setup, recorded automated results, and physical-iPhone acceptance checklist, see [`docs/development.md`](../../docs/development.md). The [November 16 physical session](../../docs/slice-4-30-device-session.md) records owner-reported passes and remaining discrepancies. Issue #30 is closed at owner request with real interruption/route tests deferred, not fully accepted. In the owner-reported December 10, 2026 UAT on main at or after `05845eb`, route changes passed and real phone-call interruption was waived by the owner, not passed; see the [session record](../../docs/slice-4-30-device-session.md).
 
 ## Conversation flow
 
@@ -28,7 +28,7 @@ Permission, model, locale and recognition failures end the conversation, return 
 
 The transport keeps a raw WebSocket read pending so URLSession processes remote close and pong frames even when no application receive is pending. It also sends a ping every two seconds and disconnects if the peer does not answer within five seconds. Raw application frames stay in memory until consumed, bounded to 1024 frames or 16 MiB including base64 overhead. Exceeding either unread-buffer limit closes the connection. No conversation messages are parsed here.
 
-Disconnect discards capture, cancels timers and transport monitoring, clears buffered frames, stops the player, and closes the socket. Backgrounding the app does the same. The app never reconnects automatically. Failures write a generic developer log without transcript contents. In the November 16 physical server-loss and sidecar-loss checks, audio stopped and explicit recovery worked, but the owner saw only Disconnected without a failure explanation. The [error-message fix](https://github.com/markdlabrecque/convoke/issues/85) shipped after that session. The owner waived the physical retests, so the fix is not physically verified.
+Disconnect discards capture, cancels timers and transport monitoring, clears buffered frames, stops the player, and closes the socket. Backgrounding the app does the same. The app never reconnects automatically. Failures write a generic developer log without transcript contents. In the November 16 physical server-loss and sidecar-loss checks, audio stopped and explicit recovery worked, but the owner saw only Disconnected without a failure explanation. The [error-message fix](https://github.com/markdlabrecque/convoke/issues/85) shipped after that session. The owner waived the physical retests, so the fix was not physically verified at that point. On December 10, 2026 the owner reported the server-loss retest passed; the sidecar-loss retest remains waived.
 
 The app has no bearer token or application authentication. Use only a trusted development network and enforce access controls on the Mac. The developer-configured numeric IP requires a cleartext ATS allowance, so this developer app includes `NSAllowsArbitraryLoads`. Do not add `NSAllowsLocalNetworking` alongside it, because on iOS 10+ that key causes the arbitrary-loads exception to be ignored. Do not carry the broad exception into a production release. Transcript text is held in memory for sending, not stored by the app or written to its logs.
 
@@ -38,7 +38,9 @@ On an iPhone with an Action Button, go to **Settings → Action Button → Short
 
 Unlock the phone if iOS asks. Convoke won't start capture while locked or in the background, and a cancelled launch won't start a conversation later. Another press during startup or an active conversation has no effect. If you pressed Connect separately, wait for it to finish before running the shortcut. If startup fails, read the error on the conversation screen, fix the address, server, or permissions as needed, then explicitly start again. Ordinary app launches and server disconnects never start listening.
 
-### Physical-iPhone verification pending
+### Physical-iPhone verification
+
+Owner-reported Pass on a physical iPhone, December 10, 2026 (main at or after `05845eb`; server started with `scripts/start-uat-server.sh`, Ollama on the Mac): the Action Button shortcut ([#100](https://github.com/markdlabrecque/convoke/issues/100), merged in [#102](https://github.com/markdlabrecque/convoke/pull/102)), plus Start, End and Disconnect. The steps below remain the reproduction checklist.
 
 On a signed development build and an Action Button iPhone, verify that the shortcut appears in Settings and can be assigned. Press it on an unlocked phone from Home with Convoke closed, from Home with Convoke already running, and with Convoke visible. Each should start once without an in-app tap. Press again during startup and while listening; neither should replace the conversation. Also verify:
 
@@ -51,7 +53,7 @@ On a signed development build and an Action Button iPhone, verify that the short
 
 The conversation screen shows the current status in text and sends status changes and new errors to VoiceOver.
 
-Physical iPhone verification is pending. At the largest text size with VoiceOver on, check the reading order and reach Start, End, Connect and Disconnect. Edit the URL and check scrolling with the keyboard open. On the speaker, listen for Listening, Waiting for reply and Playing reply. Check that focus stays put, the reply remains audible, and the microphone does not pick up VoiceOver as a new turn. Try an invalid URL twice and deny microphone permission separately. Each failure should be announced and remain available to read.
+The owner reported Start, End, Disconnect and the accessible status and controls ([#101](https://github.com/markdlabrecque/convoke/issues/101)) passed on a physical iPhone on December 10, 2026. The checks below remain the reproduction steps. At the largest text size with VoiceOver on, check the reading order and reach Start, End, Connect and Disconnect. Edit the URL and check scrolling with the keyboard open. On the speaker, listen for Listening, Waiting for reply and Playing reply. Check that focus stays put, the reply remains audible, and the microphone does not pick up VoiceOver as a new turn. Try an invalid URL twice and deny microphone permission separately. Each failure should be announced and remain available to read.
 
 ## Tests and builds
 
@@ -61,7 +63,9 @@ Tests cover persistence, connection lifecycle and failures, state gating, JSON e
 
 On Linux, the portable command in the guide runs a limited controller/validator/queue/lifetime subset in a temporary package with a test-only Combine stand-in. It does not test Combine publishing, Apple adapters or audio hardware and is not a full Apple package pass. See the [historical Slice 4 regression matrix](../../docs/slice-4-29-verification.md), [later automated evidence](../../docs/development.md#automated-checks) and [physical session](../../docs/slice-4-30-device-session.md) for their separate scopes and results.
 
-## Waived phone retests: unexpected connection loss
+## Phone retests: unexpected connection loss
+
+December 10, 2026 (owner-reported, main at or after `05845eb`): the server-loss retest passed with the failure message. The Kokoro/sidecar-loss retest remains waived.
 
 The owner-reported server-loss and sidecar-loss failures are recorded in [PR 60](https://github.com/markdlabrecque/convoke/pull/60). Both visible-feedback retests were waived for [Slice 4 closure](https://github.com/markdlabrecque/convoke/issues/25); neither passed on a new build. Software tests do not establish physical iPhone behavior. If the owner separately chooses to revisit the checks on a development build:
 
@@ -75,4 +79,4 @@ The controller owns one receive loop over `ConversationTransport.receive()`. `We
 
 `ConversationPlayer` is streaming: `beginStream(onStarted:onFailure:)` on the first chunk, `enqueue(pcm:)` per chunk, and `endStream()` after `agent.done`, which returns only when every chunk has played. The start callback changes the visible status, not reception of text or an initial buffered chunk. The failure callback immediately disconnects even if the server has not sent another frame. Reply and connection identities reject old callbacks before teardown cancels tasks or stops audio. `PCMPlaybackLifetime` owns exactly-once settlement and invalidates buffer callbacks on stop, interruption, configuration change and success. The app's `PCMPlayer` converts each chunk (24 kHz mono signed 16-bit little-endian PCM) to an AVAudioPCMBuffer and schedules it on one AVAudioPlayerNode with the played-back completion callback. The controller keeps only counts, not audio. Audio engine changes or audio-session interruptions fail the turn. Disconnect cancels receive/playback work, stops the player, and discards buffered response data. Manual Connect starts a fresh session, with no reconnect, resume, or barge-in.
 
-Response tests cover decoding and ordering, exact chunk and buffer limits, count mismatches, recording gating, repeated turns, playback failure, socket loss, disconnect cleanup, and stale completion after manual reconnect. The November 16 physical session established owner-heard playback before genuine source EOF using common-Mac-clock markers, plus both End windows and delayed-delivery underrun recovery. These are physical-session results, not properties established by the fake-player tests. Real iOS interruption and route/configuration changes remain unverified exceptions to [Slice 4 closure](https://github.com/markdlabrecque/convoke/issues/25).
+Response tests cover decoding and ordering, exact chunk and buffer limits, count mismatches, recording gating, repeated turns, playback failure, socket loss, disconnect cleanup, and stale completion after manual reconnect. The November 16 physical session established owner-heard playback before genuine source EOF using common-Mac-clock markers, plus both End windows and delayed-delivery underrun recovery. These are physical-session results, not properties established by the fake-player tests. In the owner's December 10, 2026 UAT, route changes passed (owner-reported); real phone-call interruption was waived by the owner, not passed. See [Slice 4 closure](https://github.com/markdlabrecque/convoke/issues/25).
