@@ -106,6 +106,7 @@ final class WebSocketTransportTests: XCTestCase {
         let controller = SessionController(defaults: defaults, transport: transport, recognition: speech,
             timer: TransportTestTimer(), silenceTimer: TransportTestTimer(), player: player, call: FakeCall())
         defer { controller.disconnect() }
+        speech.isReplyPlaying = { controller.state == .playing }
         controller.serverURL = url.absoluteString
         await controller.connect()
         await controller.startConversation()
@@ -308,9 +309,11 @@ private final class TransportTestSpeech: SpeechCapture {
     var cancels = 0
     var finishes = 0
     var starts = 0
+    var overlapStarts = 0
+    var isReplyPlaying: () -> Bool = { false }
     var onStart: (() -> Void)?
     func start(onSpeech: @escaping () -> Void, onFailure: @escaping () -> Void) async throws {
-        starts += 1
+        if isReplyPlaying() { overlapStarts += 1 } else { starts += 1 }
         onStart?()
     }
     func finish() async throws -> String { finishes += 1; return "must not send" }

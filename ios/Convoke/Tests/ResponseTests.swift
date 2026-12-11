@@ -132,6 +132,7 @@ final class ResponseLifecycleTests: XCTestCase {
         player = ResponsePlayer(events: events)
         speech = ResponseSpeech(events: events)
         call = FakeCall()
+        speech.isReplyPlaying = { [weak self] in self?.session.state == .playing }
         let name = "ResponseTests.\(UUID())"
         let defaults = UserDefaults(suiteName: name)!
         addTeardownBlock { defaults.removePersistentDomain(forName: name) }
@@ -793,9 +794,12 @@ private final class ResponseSpeech: SpeechCapture {
     let events: AsyncTestGate
     init(events: AsyncTestGate) { self.events = events }
     var starts = 0
+    /// Log-only captures started while a reply plays; `starts` counts listening turns.
+    var overlapStarts = 0
+    var isReplyPlaying: () -> Bool = { false }
     var onStart: (() -> Void)?
     func start(onSpeech: @escaping () -> Void, onFailure: @escaping () -> Void) async throws {
-        starts += 1
+        if isReplyPlaying() { overlapStarts += 1 } else { starts += 1 }
         onStart?()
         events.signal()
     }

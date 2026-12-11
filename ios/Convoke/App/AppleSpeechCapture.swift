@@ -1,5 +1,6 @@
 import AVFoundation
 import ConvokeCore
+import OSLog
 import Speech
 
 /// On-device capture with SpeechAnalyzer and SpeechTranscriber (iOS 26+).
@@ -125,6 +126,11 @@ final class AppleSpeechCapture: SpeechCapture {
         var rebuilt = false
         while true {
             let input = engine.inputNode
+            // Echo cancellation: must be set before the formats are read.
+            do { try input.setVoiceProcessingEnabled(true) } catch {
+                Logger(subsystem: "com.convoke.app", category: "capture")
+                    .error("Voice processing could not be enabled")
+            }
             let hardware = input.inputFormat(forBus: 0)
             let reported = input.outputFormat(forBus: 0)
             switch Self.tapFormat(reported: reported, hardware: hardware) {
