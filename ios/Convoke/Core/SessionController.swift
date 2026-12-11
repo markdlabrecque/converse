@@ -279,6 +279,8 @@ public final class SessionController: ObservableObject {
         errorMessage = nil
         let id = UUID()
         callID = id
+        // A Mute while iOS starts the call must hold once the conversation begins.
+        isMuted = false
         do {
             try await call.start(id: id)
         } catch {
@@ -296,9 +298,8 @@ public final class SessionController: ObservableObject {
             endCall(failed: true)
             return
         }
-        isMuted = false
         isConversationActive = true
-        await startCapture()
+        await resumeListeningIfActive()
     }
 
     /// Clearing the id first makes the call's own end callback a stale one.
