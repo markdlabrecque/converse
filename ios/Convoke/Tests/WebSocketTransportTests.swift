@@ -118,11 +118,9 @@ final class WebSocketTransportTests: XCTestCase {
         XCTAssertEqual(speech.starts, 1)
         XCTAssertEqual(player.buffers, [Data([1, 2]), Data([3, 4])])
         XCTAssertNotNil(player.pending)
-        let resumed = expectation(description: "Microphone resumes after actual playback")
-        speech.onStart = { resumed.fulfill() }
         player.complete()
-        await fulfillment(of: [resumed], timeout: 3)
-        XCTAssertEqual(speech.starts, 2)
+        for _ in 0..<500 where controller.state != .recording { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(speech.starts, 1, "The overlap capture becomes the next turn without a restart")
         XCTAssertEqual(controller.state, .recording)
     }
 

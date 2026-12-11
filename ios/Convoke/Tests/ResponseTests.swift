@@ -228,7 +228,7 @@ final class ResponseLifecycleTests: XCTestCase {
         XCTAssertEqual(speech.starts, 1)
         player.finish()
         await waitFor(.recording)
-        XCTAssertEqual(speech.starts, 2)
+        XCTAssertEqual(speech.starts, 1, "The overlap capture becomes the turn: no restart")
         XCTAssertTrue(logs.isEmpty)
         session.disconnect()
     }
@@ -385,30 +385,27 @@ final class ResponseLifecycleTests: XCTestCase {
                 transport.push(audioFrame(0))
                 await fulfillment(of: [buffered, reading], timeout: 2)
                 XCTAssertEqual(session.state, .playing)
-                XCTAssertEqual(speech.starts, turn)
+                XCTAssertEqual(speech.starts, 1)
                 XCTAssertEqual(player.begins, turn)
-                let resumed = expectation(description: "listen exactly once after both gates")
-                speech.onStart = { resumed.fulfill() }
                 if !eofFirst {
                     player.finish() // Queue runs dry, but the source EOF gate is closed.
                     XCTAssertNotNil(transport.pending, "Receive-ready barrier: waiting for EOF after early drain")
                     XCTAssertEqual(session.state, .playing)
-                    XCTAssertEqual(speech.starts, turn)
+                    XCTAssertEqual(speech.starts, 1)
                 }
                 let ending = expectation(description: "validated source EOF")
                 player.onEnd = { ending.fulfill() }
                 transport.push(.string(#"{"type":"agent.done","chunks":1}"#))
                 await fulfillment(of: [ending], timeout: 2)
                 if eofFirst {
-                    XCTAssertEqual(speech.starts, turn, "Network completion cannot start the microphone")
+                    XCTAssertEqual(speech.starts, 1, "Network completion cannot start the microphone")
                     XCTAssertEqual(session.state, .playing)
                     player.finish()
                 }
-                await fulfillment(of: [resumed], timeout: 2)
-                speech.onStart = nil
+                await waitFor(.recording)
                 player.onEnd = nil
                 XCTAssertEqual(session.state, .recording)
-                XCTAssertEqual(speech.starts, turn + 1)
+                XCTAssertEqual(speech.starts, 1, "The overlap capture is the next turn")
                 XCTAssertEqual(player.ends, turn)
                 XCTAssertTrue(session.isConversationActive)
             }
@@ -439,7 +436,7 @@ final class ResponseLifecycleTests: XCTestCase {
         XCTAssertEqual(speech.starts, 1)
         player.finish()
         await waitFor(.recording)
-        XCTAssertEqual(speech.starts, 2)
+        XCTAssertEqual(speech.starts, 1)
         session.disconnect()
     }
 
@@ -456,7 +453,7 @@ final class ResponseLifecycleTests: XCTestCase {
         XCTAssertEqual(speech.starts, 1)
         player.finish()
         await waitFor(.recording)
-        XCTAssertEqual(speech.starts, 2)
+        XCTAssertEqual(speech.starts, 1)
         session.disconnect()
     }
 
@@ -504,7 +501,7 @@ final class ResponseLifecycleTests: XCTestCase {
         await milestone("new same-connection reply awaiting drain") { self.player.pending != nil }
         player.finish()
         await waitFor(.recording)
-        XCTAssertEqual(speech.starts, 3)
+        XCTAssertEqual(speech.starts, 2)
         session.disconnect()
     }
 
@@ -528,7 +525,7 @@ final class ResponseLifecycleTests: XCTestCase {
         XCTAssertEqual(player.ends, 1, "Only the new reply may call endStream")
         player.finish()
         await waitFor(.recording)
-        XCTAssertEqual(speech.starts, 3)
+        XCTAssertEqual(speech.starts, 2)
         session.disconnect()
     }
 
@@ -666,7 +663,7 @@ final class ResponseLifecycleTests: XCTestCase {
         XCTAssertEqual(speech.starts, 1)
         player.finish()
         await waitFor(.recording)
-        XCTAssertEqual(speech.starts, 2)
+        XCTAssertEqual(speech.starts, 1)
         session.disconnect()
     }
 
