@@ -62,6 +62,20 @@ public protocol ConversationPlayer: AnyObject {
     func stop()
 }
 
+/// The system call that carries a conversation (CallKit on iPhone). Callbacks carry the
+/// call id so the controller can ignore ones for a call it no longer owns.
+@MainActor
+public protocol ConversationCall: AnyObject {
+    /// Called with the call id and whether Convoke was in the background when iOS ended the call.
+    var onEnded: ((UUID, Bool) -> Void)? { get set }
+    var onMuteChanged: ((UUID, Bool) -> Void)? { get set }
+    /// Starts one outgoing call named "Convoke" and returns once iOS has started it and activated its audio
+    /// session. Throws if iOS refuses it or the system does not finish within its limit.
+    func start(id: UUID) async throws
+    /// Ends the call. `failed` reports it to iOS as failed.
+    func end(id: UUID, failed: Bool)
+}
+
 @MainActor
 public final class SessionController: ObservableObject {
     public enum State: String {
@@ -87,6 +101,10 @@ public final class SessionController: ObservableObject {
     @Published public private(set) var isPreparing = false
     /// Latest user-visible error. Never contains transcript text.
     @Published public private(set) var errorMessage: String?
+    /// True while the user has muted the call. Listening stays off until unmuted.
+    @Published public private(set) var isMuted = false
+    /// True from the call request at Start until the call ends.
+    public var isCallActive: Bool { callID != nil }
 
     private let defaults: UserDefaults
     private let transport: ConversationTransport
@@ -94,9 +112,11 @@ public final class SessionController: ObservableObject {
     private let timer: CaptureTimer
     private let silenceTimer: CaptureTimer
     private let player: ConversationPlayer
+    private let call: ConversationCall
     private let log: (String) -> Void
     private var connectionID = UUID()
     private var startRequestID: UUID?
+    private var callID: UUID?
     private var captureID: UUID?
     private var receiver: Task<Void, Never>?
     private var playback: Task<Void, Never>?
@@ -111,7 +131,7 @@ public final class SessionController: ObservableObject {
 
     public init(defaults: UserDefaults = .standard, transport: ConversationTransport,
                 recognition: SpeechCapture, timer: CaptureTimer, silenceTimer: CaptureTimer,
-                player: ConversationPlayer,
+                player: ConversationPlayer, call: ConversationCall,
                 log: @escaping (String) -> Void = { _ in }) {
         self.defaults = defaults
         self.transport = transport
@@ -119,6 +139,7 @@ public final class SessionController: ObservableObject {
         self.timer = timer
         self.silenceTimer = silenceTimer
         self.player = player
+        self.call = call
         self.log = log
         serverURL = defaults.string(forKey: Self.urlDefaultsKey) ?? Self.exampleURL
     }

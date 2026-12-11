@@ -120,6 +120,7 @@ final class ResponseLifecycleTests: XCTestCase {
     private var transport: ResponseTransport!
     private var player: ResponsePlayer!
     private var speech: ResponseSpeech!
+    private var call: FakeCall!
     private var session: SessionController!
     private var logs: [String] = []
     private var events = AsyncTestGate()
@@ -130,11 +131,12 @@ final class ResponseLifecycleTests: XCTestCase {
         transport = ResponseTransport(events: events)
         player = ResponsePlayer(events: events)
         speech = ResponseSpeech(events: events)
+        call = FakeCall()
         let name = "ResponseTests.\(UUID())"
         let defaults = UserDefaults(suiteName: name)!
         addTeardownBlock { defaults.removePersistentDomain(forName: name) }
         session = SessionController(defaults: defaults, transport: transport, recognition: speech,
-                                    timer: DeadlineTimer(), silenceTimer: DeadlineTimer(), player: player,
+                                    timer: DeadlineTimer(), silenceTimer: DeadlineTimer(), player: player, call: call,
                                     log: { [weak self] in self?.logs.append($0) })
         addTeardownBlock { [session, transport, player, speech] in
             await MainActor.run {
@@ -594,6 +596,95 @@ final class ResponseLifecycleTests: XCTestCase {
         await waitFor(.disconnected)
         XCTAssertEqual(transport.connects, 1)
         XCTAssertTrue(transport.queue.isEmpty)
+    }
+
+    // MARK: Call
+
+    func testCallEndedWhilePlayingEndsConversation() async {
+        // The reply is still arriving: the connection closes.
+        await setup()
+        await session.startConversation()
+        await session.submitCapture()
+        transport.push(.string(#"{"type":"agent.text","text":"x"}"#))
+        transport.push(audioFrame(0))
+        await waitFor(.playing)
+        call.endFromSystem()
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertTrue(call.ends.isEmpty)
+
+        // The whole reply has arrived: the connection stays open.
+        await setup()
+        await session.startConversation()
+        await session.submitCapture()
+        response()
+        await milestone("EOF waiting for final drain") { self.player.pending != nil }
+        XCTAssertEqual(session.state, .playing)
+        call.endFromSystem()
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(transport.disconnects, 0)
+        XCTAssertEqual(speech.starts, 1)
+    }
+
+    func testMuteDuringReplyLetsItFinishWithoutListening() async {
+        await setup()
+        await session.startConversation()
+        await session.submitCapture()
+        call.setMuted(true)
+        XCTAssertEqual(session.state, .waiting)
+        response()
+        await waitFor(.playing)
+        await milestone("EOF waiting for final drain") { self.player.pending != nil }
+        player.finish()
+        await waitFor(.ready)
+        XCTAssertEqual(speech.starts, 1)
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertEqual(session.statusText, "Muted")
+        XCTAssertEqual(transport.disconnects, 0)
+        call.setMuted(false)
+        await waitFor(.recording)
+        XCTAssertEqual(speech.starts, 2)
+        XCTAssertEqual(transport.sent.count, 1)
+        session.disconnect()
+    }
+
+    func testUnmuteDuringReplyResumesListeningAfterIt() async {
+        await setup()
+        await session.startConversation()
+        await session.submitCapture()
+        response()
+        await waitFor(.playing)
+        await milestone("EOF waiting for final drain") { self.player.pending != nil }
+        call.setMuted(true)
+        XCTAssertTrue(session.isMuted)
+        call.setMuted(false)
+        XCTAssertFalse(session.isMuted)
+        await Task.yield()
+        XCTAssertEqual(session.state, .playing)
+        XCTAssertEqual(speech.starts, 1)
+        player.finish()
+        await waitFor(.recording)
+        XCTAssertEqual(speech.starts, 2)
+        session.disconnect()
+    }
+
+    func testReceiveAndPlaybackFailuresEndCallAsFailed() async {
+        await setup()
+        await session.startConversation()
+        await session.submitCapture()
+        transport.push(.string("{"))
+        await waitFor(.disconnected)
+        XCTAssertEqual(call.ends, [FakeCall.End(id: call.id(0), failed: true)])
+
+        await setup()
+        player.fail = true
+        await session.startConversation()
+        await session.submitCapture()
+        response()
+        await waitFor(.disconnected)
+        XCTAssertEqual(logs.last, "Audio playback failed")
+        XCTAssertEqual(call.ends, [FakeCall.End(id: call.id(0), failed: true)])
     }
 }
 
