@@ -64,11 +64,7 @@ final class AppleSpeechCapture: SpeechCapture {
         do {
             // Permissions and model preparation can suspend across scene changes.
             try await requireActive(isCurrent)
-            #if os(iOS)
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
-            try session.setActive(true)
-            #endif
+            // The call adapter configures the audio session and CallKit activates it.
             let analyzer = SpeechAnalyzer(modules: [transcriber])
             self.analyzer = analyzer
             let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
@@ -256,8 +252,5 @@ final class AppleSpeechCapture: SpeechCapture {
             engine.inputNode.removeTap(onBus: 0)
             hasTap = false
         }
-        #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        #endif
     }
 }

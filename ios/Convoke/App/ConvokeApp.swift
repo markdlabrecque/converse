@@ -9,13 +9,14 @@ struct ConvokeApp: App {
     // Register for backgrounding before either the view or a cold App Intent can use the session.
     private static let runtime: (session: SessionController, backgroundObserver: NotificationCenter.ObservationToken) = {
         let session = SessionController(
-            transport: WebSocketTransport(), recognition: AppleSpeechCapture(waitForActivation: waitForActiveScene),
-            timer: DeadlineTimer(), silenceTimer: DeadlineTimer(), player: PCMPlayer(),
+            transport: WebSocketTransport(), recognition: AppleSpeechCapture(waitForActivation: waitForCapture),
+            timer: DeadlineTimer(), silenceTimer: DeadlineTimer(), player: PCMPlayer(), call: CallKitCall(),
             log: { message in Logger(subsystem: "com.convoke.app", category: "session").error("\(message, privacy: .public)") }
         )
-        // Inactivity alone can mean a permission sheet is open.
+        // Inactivity alone can mean a permission sheet is open. During a call the
+        // conversation continues in the background; the call ending stops it.
         let observer = NotificationCenter.default.addObserver(of: UIApplication.self, for: .didEnterBackground) { _ in
-            session.disconnect()
+            if !session.isCallActive { session.disconnect() }
         }
         return (session, observer)
     }()
@@ -27,6 +28,14 @@ struct ConvokeApp: App {
     @discardableResult
     static func requestConversationStart() async -> SessionController.StartRequest {
         await runtime.session.requestConversationStart(whenActive: waitForActiveScene)
+    }
+
+    /// Capture runs whenever a call is active, including in the background and on the lock
+    /// screen. Outside a call it still needs the foreground scene. Only called once the
+    /// runtime exists, so reading it here does not recurse into its initializer.
+    private static func waitForCapture(while isCurrent: @MainActor () -> Bool) async -> Bool {
+        if runtime.session.isCallActive { return isCurrent() }
+        return await waitForActiveScene(while: isCurrent)
     }
 
     private static func waitForActiveScene(while isCurrent: @MainActor () -> Bool) async -> Bool {

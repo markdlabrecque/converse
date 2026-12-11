@@ -31,6 +31,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        # Capture and playback continue in the background while a call is active.
+        UIBackgroundModes: [audio]
         NSMicrophoneUsageDescription: Convoke records speech to send your recognized words to your configured server.
         NSLocalNetworkUsageDescription: Convoke connects to your development server on your Mac.
         NSAppTransportSecurity:

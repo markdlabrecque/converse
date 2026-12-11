@@ -6,7 +6,7 @@ This guide keeps the historical slice 3 checks and #23 complete-reply Kokoro bas
 
 ## Current priority: finish the server and iOS app
 
-Finish the voice flow using the existing OpenAI-compatible chat endpoint (for example, Ollama). The [streaming bounds and cancellation evidence review](slice-4-27-verification.md#acceptance-evidence-review) separates software acceptance from device checks. [Slice 4](https://github.com/markdlabrecque/convoke/issues/25) is closed at the owner's request with exceptions, not fully accepted: in the owner's December 10, 2026 physical-iPhone UAT (owner-reported, main at or after `05845eb`), route changes and server loss mid-reply passed, real phone-call interruption was waived by the owner, not passed, and the Kokoro-loss retest of the merged disconnect-message fix remains waived. See the [physical-device session](slice-4-30-device-session.md) for the original outcomes and the [December 10 UAT note](slice-4-30-device-session.md). Barge-in, agent-text streaming, sentence splitting, background calls, CallKit, reconnect/resume, authentication, transcript storage, manual Submit and cloud recognition fallback remain out of scope.
+Finish the voice flow using the existing OpenAI-compatible chat endpoint (for example, Ollama). The [streaming bounds and cancellation evidence review](slice-4-27-verification.md#acceptance-evidence-review) separates software acceptance from device checks. [Slice 4](https://github.com/markdlabrecque/convoke/issues/25) is closed at the owner's request with exceptions, not fully accepted: in the owner's December 10, 2026 physical-iPhone UAT (owner-reported, main at or after `05845eb`), route changes and server loss mid-reply passed, real phone-call interruption was waived by the owner, not passed, and the Kokoro-loss retest of the merged disconnect-message fix remains waived. See the [physical-device session](slice-4-30-device-session.md) for the original outcomes and the [December 10 UAT note](slice-4-30-device-session.md). Conversations now run as a CallKit call that continues in the background ([#107](https://github.com/markdlabrecque/convoke/issues/107); see the [call checklist](#call-checklist-107), all Pending). Barge-in, agent-text streaming, sentence splitting, PushKit/VoIP push, reconnect/resume, authentication, transcript storage, manual Submit and cloud recognition fallback remain out of scope.
 
 **Hermes integration is deferred.** The [basic setup](../server/README.md#hermes) ([#61](https://github.com/markdlabrecque/convoke/issues/61)), [live iPhone checklist](hermes-basic-check.md) ([#95](https://github.com/markdlabrecque/convoke/issues/95)), and [native contract and research](hermes-api-contract.md) ([#91](https://github.com/markdlabrecque/convoke/issues/91)) are retained for reference. None is required to finish or verify the server and iOS app.
 
@@ -128,6 +128,24 @@ Record date, tested SHA and dirty-tree state, Mac/macOS/Xcode, iPhone/iOS, agent
 | Basic voice loop (December 10 UAT) | Speak; finalized transcript submitted; reply from the OpenAI-compatible endpoint plays aloud; listening resumes | Pass, owner-reported December 10, 2026 on main at or after 05845eb; server started with scripts/start-uat-server.sh, Ollama on the Mac |
 | Streaming behavior changes | Long real Kokoro reply starts audibly before real source EOF and remains continuous. Use the [session observation method and limits](slice-4-30-device-session.md#genuine-early-playback); network frames or silent callbacks alone are insufficient | Pass for early sound, continuity and controlled underrun in the November 16 session |
 
+### Call checklist (#107)
+
+Each conversation is carried by one outgoing CallKit call named Convoke ([#107](https://github.com/markdlabrecque/convoke/issues/107)). The call owns the audio session, the app declares the `audio` background mode, and turns continue in the background and on the lock screen. Ending the call ends the conversation (and disconnects if Convoke is in the background); Mute discards the utterance in progress and keeps listening off until unmuted. See [Calls](../ios/Convoke/README.md#calls) for details.
+
+The controller rules are covered by tests with a fake call. The CallKit adapter has no automated test, and nothing below has been run on a physical iPhone. Run on a signed development build against the Mac server and record date, SHA, iPhone/iOS and who observed each result. Only the owner changes a row from Pending.
+
+| Check | Expected outcome | Result |
+| --- | --- | --- |
+| Call UI on Start | Tap Start conversation: iOS shows a call named Convoke (status bar or Dynamic Island) and listening starts after it connects | Pending |
+| End from the lock screen | Lock the phone during a conversation, then End the call from the lock screen: the conversation ends and Convoke disconnects; no further capture | Pending |
+| End from the Dynamic Island | End the call from the Dynamic Island with Convoke in another app: the conversation ends and Convoke disconnects | Pending |
+| Headset button | Press the headset's call button during a conversation: the call and conversation end | Pending |
+| Mute and unmute | Mute while speaking: nothing is sent and status reads Muted. A reply already under way still plays. Unmute: listening resumes | Pending |
+| Background and lock turns continue | Switch to another app, then lock the phone: complete at least two turns each way without touching the phone | Pending |
+| Refused call | Start while another call is active (or one is refused): an error appears, nothing is captured, the connection stays as it was | Pending |
+| Incoming phone call ends it | Receive a real phone call during a conversation and answer it: the Convoke call and conversation end; no capture continues | Pending |
+| Nothing in Recents | After several conversations, the Phone app's Recents has no Convoke entries | Pending |
+
 This is an ongoing smoke checklist, not a replacement for full [Slice 4 acceptance](#physical-checklist-and-results). Results above describe the [November 16 session](slice-4-30-device-session.md), not a standing pass for future revisions. The December 10, 2026 owner-reported results describe main at or after `05845eb` only. [#30](https://github.com/markdlabrecque/convoke/issues/30) is closed by owner decision with work deferred; [#25](https://github.com/markdlabrecque/convoke/issues/25) remains open. Historical failed/unrun automated rows below retain their original provenance; neither current CI nor this session retrospectively passes them.
 
 ### Recorded automated results
@@ -209,7 +227,7 @@ Result column: `Pending`, `Pass` or `Fail`, with notes.
 | --- | --- | --- | --- |
 | 18 | Deny microphone permission in Settings, tap Start conversation | Visible message that microphone access is denied; app returns to Connected; no retry loop | Pass |
 | 19 | Stop the server while Listening or Playing | Visible connection error; app shows Disconnected; no automatic reconnect | Pass |
-| 20 | Background the app during a conversation | Capture and playback stop and the connection closes; no background audio | Pass, owner-reported physical-device check |
+| 20 | Background the app during a conversation | Capture and playback stop and the connection closes; no background audio | Pass, owner-reported physical-device check. Superseded by [#107](https://github.com/markdlabrecque/convoke/issues/107): conversations now continue in the background during a call; see the [call checklist](#call-checklist-107) |
 | 21 | Tap Disconnect during a conversation | Everything stops; status Disconnected | Pass, owner-reported physical-device check |
 | 22 | Speak a very long turn if possible (over 16384 UTF-8 bytes within 300 s) | "That was too long to send" appears and listening continues; nothing is sent | Pending (earlier pass at 4096 UTF-8 bytes) |
 | 23 | Review the Xcode device console and server log after a session | No transcript or reply text and no audio in either log | Pass |
