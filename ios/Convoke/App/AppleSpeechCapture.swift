@@ -9,7 +9,26 @@ import Speech
 @available(iOS 26.0, macOS 26.0, *)
 @MainActor
 final class AppleSpeechCapture: SpeechCapture {
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
+    private var configObserver: NSObjectProtocol?
+    private var analyzerFormat: AVAudioFormat?
+    private var failureHandler: (() -> Void)?
+    private var isCapturing = false
+
+    /// How to pick the tap format. The tap must always use the hardware input
+    /// format; installing it with a different format crashes AVAudioEngine.
+    enum TapFormatDecision: Equatable {
+        case use(AVAudioFormat)
+        case rebuild
+        case fail
+    }
+
+    nonisolated static func tapFormat(reported: AVAudioFormat, hardware: AVAudioFormat) -> TapFormatDecision {
+        guard hardware.sampleRate > 0, hardware.channelCount > 0 else { return .fail }
+        guard reported.sampleRate == hardware.sampleRate,
+              reported.channelCount == hardware.channelCount else { return .rebuild }
+        return .use(hardware)
+    }
     private var analyzer: SpeechAnalyzer?
     private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
     private var resultsTask: Task<Void, Never>?
@@ -86,24 +105,81 @@ final class AppleSpeechCapture: SpeechCapture {
             try await analyzer.start(inputSequence: stream)
             try await requireActive(isCurrent)
             // The input route can change while the analyzer or scene is starting.
-            let input = engine.inputNode
-            let microphoneFormat = input.outputFormat(forBus: 0)
-            guard microphoneFormat.sampleRate > 0, microphoneFormat.channelCount > 0,
-                  let converter = AVAudioConverter(from: microphoneFormat, to: analyzerFormat) else {
-                throw SpeechCaptureError.unavailable
-            }
-            input.installTap(onBus: 0, bufferSize: 4096, format: microphoneFormat,
-                             block: Self.makeTap(converter: converter, format: analyzerFormat,
-                                                 continuation: continuation))
-            hasTap = true
-            engine.prepare()
-            try engine.start()
+            self.analyzerFormat = analyzerFormat
+            failureHandler = onFailure
+            observeConfigurationChanges(id)
+            try installTapAndStart(analyzerFormat: analyzerFormat, continuation: continuation)
+            isCapturing = true
         } catch {
             guard operation == id else { throw CancellationError() }
             cancel()
             if error is CancellationError { throw CancellationError() }
             throw (error as? SpeechCaptureError) ?? SpeechCaptureError.unavailable
         }
+    }
+
+    // Chooses the tap format from the hardware input format, rebuilding the
+    // engine once if the engine's reported format disagrees with it.
+    private func installTapAndStart(analyzerFormat: AVAudioFormat,
+                                    continuation: AsyncStream<AnalyzerInput>.Continuation) throws {
+        var rebuilt = false
+        while true {
+            let input = engine.inputNode
+            let hardware = input.inputFormat(forBus: 0)
+            let reported = input.outputFormat(forBus: 0)
+            switch Self.tapFormat(reported: reported, hardware: hardware) {
+            case .use(let format):
+                guard let converter = AVAudioConverter(from: format, to: analyzerFormat) else {
+                    throw SpeechCaptureError.unavailable
+                }
+                input.installTap(onBus: 0, bufferSize: 4096, format: format,
+                                 block: Self.makeTap(converter: converter, format: analyzerFormat,
+                                                     continuation: continuation))
+                hasTap = true
+                engine.prepare()
+                do {
+                    try engine.start()
+                } catch {
+                    stopAudio()
+                    throw error
+                }
+                return
+            case .rebuild where !rebuilt:
+                rebuilt = true
+                let id = operation
+                stopAudio()
+                engine = AVAudioEngine()
+                observeConfigurationChanges(id)
+            case .rebuild, .fail:
+                throw SpeechCaptureError.unavailable
+            }
+        }
+    }
+
+    private func observeConfigurationChanges(_ id: UUID) {
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.configurationChanged(id) }
+        }
+    }
+
+    // The route or hardware format changed under a live capture. Reinstall the
+    // tap at the new format, or stop audio and report failure.
+    private func configurationChanged(_ id: UUID) {
+        guard operation == id, isCapturing, !isFinishing else { return }
+        stopAudio()
+        if let format = analyzerFormat, let continuation = inputContinuation {
+            do {
+                try installTapAndStart(analyzerFormat: format, continuation: continuation)
+                return
+            } catch {}
+        }
+        isCapturing = false
+        stopAudio()
+        resolve(.failure(SpeechCaptureError.recognitionFailed))
+        failureHandler?()
     }
 
     private func requireActive(_ isCurrent: @MainActor () -> Bool) async throws {
@@ -220,6 +296,11 @@ final class AppleSpeechCapture: SpeechCapture {
 
     func cancel() {
         operation = UUID()
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = nil
+        isCapturing = false
+        failureHandler = nil
+        analyzerFormat = nil
         stopAudio()
         inputContinuation?.finish()
         inputContinuation = nil
@@ -247,6 +328,7 @@ final class AppleSpeechCapture: SpeechCapture {
     }
 
     private func stopAudio() {
+        isCapturing = false
         engine.stop()
         if hasTap {
             engine.inputNode.removeTap(onBus: 0)
