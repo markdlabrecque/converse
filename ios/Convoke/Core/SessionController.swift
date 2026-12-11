@@ -119,6 +119,7 @@ public final class SessionController: ObservableObject {
     private var startRequestID: UUID?
     private var callID: UUID?
     private var captureID: UUID?
+    private var overlapCaptureID: UUID?
     private var receiver: Task<Void, Never>?
     private var playback: Task<Void, Never>?
     private var response = ResponseAccumulator()
@@ -218,6 +219,7 @@ public final class SessionController: ObservableObject {
         startRequestID = nil
         connectionID = UUID()
         transport.onDisconnect = nil
+        overlapCaptureID = nil
         captureID = nil
         isFinalizing = false
         isPreparing = false
@@ -314,6 +316,7 @@ public final class SessionController: ObservableObject {
 
     /// iOS ended the call (the user, another call, or the system).
     private func callEnded(inBackground: Bool) {
+        cancelOverlapCapture()
         callID = nil
         isMuted = false
         if inBackground { disconnect() } else { endConversation() }
@@ -322,6 +325,7 @@ public final class SessionController: ObservableObject {
     private func muteChanged(_ muted: Bool) {
         isMuted = muted
         if muted {
+            cancelOverlapCapture()
             // Discard the turn, including preparation and finalization. Nothing is sent.
             guard state == .recording else { return }
             captureID = nil
@@ -333,7 +337,50 @@ public final class SessionController: ObservableObject {
             state = .ready
         } else {
             // While a reply is in progress, listening resumes after it finishes.
+            if state == .playing { Task { @MainActor [weak self] in await self?.startOverlapCapture() } }
             Task { @MainActor [weak self] in await self?.resumeListeningIfActive() }
+        }
+    }
+
+    /// Prototype: listens during a reply only to log that speech was heard. Never
+    /// changes state, stops playback, schedules timers or sends anything.
+    private func startOverlapCapture() async {
+        guard isConversationActive, !isMuted, state == .playing, captureID == nil else { return }
+        let id = UUID()
+        captureID = id
+        overlapCaptureID = id
+        do {
+            try await recognition.start(onSpeech: { [weak self] in
+                guard let self else { return }
+                if self.overlapCaptureID == id {
+                    self.log("Speech during reply")
+                } else if self.captureID == id {
+                    self.speechDetected(capture: id)
+                }
+            }, onFailure: { [weak self] in
+                guard let self, self.captureID == id else { return }
+                self.captureFailedDuringReply(nil)
+            })
+        } catch {
+            guard captureID == id else { return }
+            captureFailedDuringReply(error)
+        }
+    }
+
+    private func cancelOverlapCapture() {
+        guard overlapCaptureID != nil else { return }
+        captureID = nil
+        overlapCaptureID = nil
+        recognition.cancel()
+    }
+
+    private func captureFailedDuringReply(_ error: Error?) {
+        overlapCaptureID = nil
+        captureFailed(error)
+        if let reply, !reply.networkFinished {
+            disconnect(failed: true)
+        } else {
+            clearReply()
         }
     }
 
@@ -345,6 +392,7 @@ public final class SessionController: ObservableObject {
         endCall(failed: false)
         guard isConversationActive else { return }
         isConversationActive = false
+        cancelOverlapCapture()
         if let reply, !reply.networkFinished {
             disconnect()
             return
@@ -504,6 +552,7 @@ public final class SessionController: ObservableObject {
                                     guard let self, self.connectionID == connection,
                                           self.reply?.id == id else { return }
                                     self.state = .playing
+                                    Task { @MainActor [weak self] in await self?.startOverlapCapture() }
                                 }, onFailure: { [weak self] in
                                     guard let self, self.connectionID == connection,
                                           self.reply?.id == id else { return }
@@ -560,6 +609,7 @@ public final class SessionController: ObservableObject {
                 self.reply?.playerDrained = true
                 guard self.reply?.networkFinished == true, self.reply?.playerDrained == true else { return }
                 self.playback = nil
+                self.cancelOverlapCapture()
                 self.clearReply()
                 self.state = .ready
                 // Automatic listening: resume right after the complete reply.

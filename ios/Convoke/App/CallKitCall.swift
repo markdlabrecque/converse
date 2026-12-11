@@ -119,7 +119,7 @@ final class CallKitCall: NSObject, ConversationCall, CXProviderDelegate {
 
     private func configureAudioSession() throws {
         try AVAudioSession.sharedInstance().setCategory(
-            .playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP]
+            .playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP]
         )
     }
 
