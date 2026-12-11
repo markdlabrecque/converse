@@ -132,22 +132,22 @@ Record date, tested SHA and dirty-tree state, Mac/macOS/Xcode, iPhone/iOS, agent
 
 Each conversation is carried by one outgoing CallKit call named Convoke ([#107](https://github.com/markdlabrecque/convoke/issues/107)). The call owns the audio session, the app declares the `audio` and `voip` background modes (without `voip`, CallKit refuses every call as unentitled), and turns continue in the background and on the lock screen. A Live Activity on the lock screen and Dynamic Island offers End and Mute without unlocking. Ending the call ends the conversation (and disconnects if Convoke is in the background); Mute discards the utterance in progress and keeps listening off until unmuted. See [Calls](../ios/Convoke/README.md#calls) for details.
 
-The controller rules are covered by tests with a fake call. The CallKit adapter has no automated test, and nothing below has been run on a physical iPhone. Run on a signed development build against the Mac server and record date, SHA, iPhone/iOS and who observed each result. Only the owner changes a row from Pending.
+The controller rules are covered by tests with a fake call. The CallKit adapter has no automated test. The owner ran every row below on a physical iPhone 17 on December 10, 2026, on main at `f1aa8bd` (signed development build, Mac server); no device identifiers or transcripts were recorded. To repeat, run on a signed development build against the Mac server and record date, SHA, iPhone/iOS and who observed each result. Only the owner changes a row from Pending.
 
 | Check | Expected outcome | Result |
 | --- | --- | --- |
-| Call UI on Start | Tap Start conversation: iOS shows a call named Convoke (status bar or Dynamic Island) and listening starts after it connects | Pending |
-| End from the lock screen | Lock the phone during a conversation. The Convoke Live Activity shows on the lock screen. Tap End without unlocking: the conversation ends and Convoke disconnects; no further capture | Pending |
-| End from the Dynamic Island | End the call from the Dynamic Island with Convoke in another app: the conversation ends and Convoke disconnects | Pending |
-| Headset button | Press the headset's call button during a conversation: the call and conversation end | Pending |
-| Mute and unmute | Use the Live Activity's Mute button. Mute while speaking: nothing is sent and status reads Muted. A reply already under way still plays. Unmute: listening resumes | Pending |
-| Rapid mute and unmute | Right after a call connects, and again after switching audio route, mute and unmute ten times quickly: no crash; listening resumes or a visible error ends the conversation | Pending |
-| Background and lock turns continue | Switch to another app, then lock the phone: complete at least two turns each way without touching the phone | Pending |
-| Refused call | Start while another call is active (or one is refused): an error appears, nothing is captured, the connection stays as it was | Pending |
-| Incoming phone call ends it | Receive a real phone call during a conversation and answer it: the Convoke call and conversation end; no capture continues | Pending |
-| Live Activity cleared | After the call ends by any route (End conversation, Live Activity, headset, incoming phone call), the Live Activity disappears within a few seconds. | Pending |
-| Dynamic Island | Record whether the island shows the Live Activity or only iOS's call indicator during a call; informational. | Pending |
-| Nothing in Recents | After several conversations, the Phone app's Recents has no Convoke entries | Pending |
+| Call UI on Start | Tap Start conversation: iOS shows a call named Convoke (status bar or Dynamic Island) and listening starts after it connects | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
+| End from the lock screen | Lock the phone during a conversation. The Convoke Live Activity shows on the lock screen. Tap End without unlocking: the conversation ends and Convoke disconnects; no further capture | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
+| End from the Dynamic Island | End the call from the Dynamic Island with Convoke in another app: the conversation ends and Convoke disconnects | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
+| Headset button | Press the headset's call button during a conversation: the call and conversation end | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
+| Mute and unmute | Use the Live Activity's Mute button. Mute while speaking: nothing is sent and status reads Muted. A reply already under way still plays. Unmute: listening resumes | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
+| Rapid mute and unmute | Right after a call connects, and again after switching audio route, mute and unmute ten times quickly: no crash; listening resumes or a visible error ends the conversation | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
+| Background and lock turns continue | Switch to another app, then lock the phone: complete at least two turns each way without touching the phone | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
+| Refused call | Start while another call is active (or one is refused): an error appears, nothing is captured, the connection stays as it was | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
+| Incoming phone call ends it | Receive a real phone call during a conversation and answer it: the Convoke call and conversation end; no capture continues | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
+| Live Activity cleared | After the call ends by any route (End conversation, Live Activity, headset, incoming phone call), the Live Activity disappears within a few seconds. | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
+| Dynamic Island | Record whether the island shows the Live Activity or only iOS's call indicator during a call; informational. | Observed, owner-reported December 10, 2026 on main at `f1aa8bd`: the island shows iOS's call indicator; long-pressing it from another app shows the Live Activity, and its End button ends the call |
+| Nothing in Recents | After several conversations, the Phone app's Recents has no Convoke entries | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
 
 This is an ongoing smoke checklist, not a replacement for full [Slice 4 acceptance](#physical-checklist-and-results). Results above describe the [November 16 session](slice-4-30-device-session.md), not a standing pass for future revisions. The December 10, 2026 owner-reported results describe main at or after `05845eb` only. [#30](https://github.com/markdlabrecque/convoke/issues/30) is closed by owner decision with work deferred; [#25](https://github.com/markdlabrecque/convoke/issues/25) remains open. Historical failed/unrun automated rows below retain their original provenance; neither current CI nor this session retrospectively passes them.
 
