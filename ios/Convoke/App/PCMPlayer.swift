@@ -15,11 +15,7 @@ final class PCMPlayer: ConversationPlayer {
     func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void) throws {
         stop()
         let format = try Self.makeBuffer(pcm: Data(count: 2)).format
-        #if os(iOS)
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
-        try session.setActive(true)
-        #endif
+        // The call owns the audio session. It stays active between turns.
         let engine = AVAudioEngine()
         let node = AVAudioPlayerNode()
         self.engine = engine
@@ -142,8 +138,5 @@ final class PCMPlayer: ConversationPlayer {
         engine = nil
         queue = PCMPlaybackQueue()
         ended = false
-        #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        #endif
     }
 }
