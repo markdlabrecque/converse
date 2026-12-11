@@ -62,6 +62,20 @@ public protocol ConversationPlayer: AnyObject {
     func stop()
 }
 
+/// The system call that carries a conversation (CallKit on iPhone). Callbacks carry the
+/// call id so the controller can ignore ones for a call it no longer owns.
+@MainActor
+public protocol ConversationCall: AnyObject {
+    /// Called with the call id and whether Convoke was in the background when iOS ended the call.
+    var onEnded: ((UUID, Bool) -> Void)? { get set }
+    var onMuteChanged: ((UUID, Bool) -> Void)? { get set }
+    /// Starts one outgoing call named "Convoke" and returns once iOS has started it and activated its audio
+    /// session. Throws if iOS refuses it or the system does not finish within its limit.
+    func start(id: UUID) async throws
+    /// Ends the call. `failed` reports it to iOS as failed.
+    func end(id: UUID, failed: Bool)
+}
+
 @MainActor
 public final class SessionController: ObservableObject {
     public enum State: String {
@@ -81,12 +95,17 @@ public final class SessionController: ObservableObject {
     }
     @Published public private(set) var state: State = .disconnected
     @Published public private(set) var isFinalizing = false
-    /// True from Start conversation until End conversation, a capture failure or disconnect.
+    /// True from Start conversation (once iOS has started the call) until End conversation,
+    /// the call ending, a capture failure or disconnect.
     @Published public private(set) var isConversationActive = false
     /// True while permissions and the speech model are being prepared.
     @Published public private(set) var isPreparing = false
     /// Latest user-visible error. Never contains transcript text.
     @Published public private(set) var errorMessage: String?
+    /// True while the user has muted the call. Listening stays off until unmuted.
+    @Published public private(set) var isMuted = false
+    /// True from the call request at Start until the call ends.
+    public var isCallActive: Bool { callID != nil }
 
     private let defaults: UserDefaults
     private let transport: ConversationTransport
@@ -94,9 +113,11 @@ public final class SessionController: ObservableObject {
     private let timer: CaptureTimer
     private let silenceTimer: CaptureTimer
     private let player: ConversationPlayer
+    private let call: ConversationCall
     private let log: (String) -> Void
     private var connectionID = UUID()
     private var startRequestID: UUID?
+    private var callID: UUID?
     private var captureID: UUID?
     private var receiver: Task<Void, Never>?
     private var playback: Task<Void, Never>?
@@ -111,7 +132,7 @@ public final class SessionController: ObservableObject {
 
     public init(defaults: UserDefaults = .standard, transport: ConversationTransport,
                 recognition: SpeechCapture, timer: CaptureTimer, silenceTimer: CaptureTimer,
-                player: ConversationPlayer,
+                player: ConversationPlayer, call: ConversationCall,
                 log: @escaping (String) -> Void = { _ in }) {
         self.defaults = defaults
         self.transport = transport
@@ -119,15 +140,26 @@ public final class SessionController: ObservableObject {
         self.timer = timer
         self.silenceTimer = silenceTimer
         self.player = player
+        self.call = call
         self.log = log
         serverURL = defaults.string(forKey: Self.urlDefaultsKey) ?? Self.exampleURL
+        call.onEnded = { [weak self] id, inBackground in
+            guard let self, self.callID == id else { return }
+            self.callEnded(inBackground: inBackground)
+        }
+        call.onMuteChanged = { [weak self] id, muted in
+            guard let self, self.callID == id else { return }
+            self.muteChanged(muted)
+        }
     }
 
     public var statusText: String {
         switch state {
         case .disconnected: return "Disconnected"
         case .connecting: return "Connecting"
-        case .ready: return isConversationActive ? "Starting to listen" : "Connected"
+        case .ready:
+            guard isConversationActive else { return "Connected" }
+            return isMuted ? "Muted" : "Starting to listen"
         case .recording: return isPreparing ? "Preparing speech recognition" : (isFinalizing ? "Finishing speech recognition" : "Listening")
         case .waiting: return "Waiting for reply"
         case .playing: return "Playing reply"
@@ -160,7 +192,7 @@ public final class SessionController: ObservableObject {
                     ? "Could not connect to the server."
                     : "The connection to the server failed. Connect again to start a new conversation."
             }
-            self.disconnect()
+            self.disconnect(failed: true)
         }
         state = .connecting
         do {
@@ -172,11 +204,17 @@ public final class SessionController: ObservableObject {
             guard connectionID == id else { return }
             log("WebSocket connection failed")
             errorMessage = "Could not connect to the server."
-            disconnect()
+            disconnect(failed: true)
         }
     }
 
     public func disconnect() {
+        disconnect(failed: false)
+    }
+
+    /// `failed` reports the call as failed: the connection or audio broke, not the user.
+    private func disconnect(failed: Bool) {
+        endCall(failed: failed)
         startRequestID = nil
         connectionID = UUID()
         transport.onDisconnect = nil
@@ -204,7 +242,7 @@ public final class SessionController: ObservableObject {
         whenActive: @escaping @MainActor (@MainActor () -> Bool) async -> Bool
     ) async -> StartRequest {
         guard !Task.isCancelled else { return .unavailable }
-        guard startRequestID == nil, !isConversationActive else { return .alreadyInProgress }
+        guard startRequestID == nil, !isConversationActive, callID == nil else { return .alreadyInProgress }
         // A Connect-only handshake has no Start request. Don't report it as one.
         guard state != .connecting else { return .connectionInProgress }
         guard state == .disconnected || state == .ready else { return .unavailable }
@@ -234,12 +272,66 @@ public final class SessionController: ObservableObject {
         })
     }
 
-    /// Starts the hands-free conversation. The connection must be Ready.
+    /// Starts the hands-free conversation. The connection must be Ready. Requests one
+    /// call first; capture starts only once iOS has started it.
     public func startConversation() async {
-        guard state == .ready, !isConversationActive else { return }
+        guard state == .ready, !isConversationActive, callID == nil else { return }
         errorMessage = nil
+        let id = UUID()
+        callID = id
+        do {
+            try await call.start(id: id)
+        } catch {
+            // Refused or not started in time. The connection stays as it was.
+            if callID == id {
+                callID = nil
+                log("Call did not start")
+                errorMessage = "iOS did not start the call. End any other call and try again."
+            }
+            return
+        }
+        // End conversation, Disconnect or iOS may have ended the call meanwhile.
+        guard callID == id else { return }
+        guard state == .ready else {
+            endCall(failed: true)
+            return
+        }
+        isMuted = false
         isConversationActive = true
         await startCapture()
+    }
+
+    /// Clearing the id first makes the call's own end callback a stale one.
+    private func endCall(failed: Bool) {
+        guard let id = callID else { return }
+        callID = nil
+        isMuted = false
+        call.end(id: id, failed: failed)
+    }
+
+    /// iOS ended the call (the user, another call, or the system).
+    private func callEnded(inBackground: Bool) {
+        callID = nil
+        isMuted = false
+        if inBackground { disconnect() } else { endConversation() }
+    }
+
+    private func muteChanged(_ muted: Bool) {
+        isMuted = muted
+        if muted {
+            // Discard the turn, including preparation and finalization. Nothing is sent.
+            guard state == .recording else { return }
+            captureID = nil
+            isFinalizing = false
+            isPreparing = false
+            timer.cancel()
+            silenceTimer.cancel()
+            recognition.cancel()
+            state = .ready
+        } else {
+            // While a reply is in progress, listening resumes after it finishes.
+            Task { @MainActor [weak self] in await self?.resumeListeningIfActive() }
+        }
     }
 
     /// Ends the conversation. Capture and playback are cancelled. The
@@ -247,6 +339,7 @@ public final class SessionController: ObservableObject {
     /// playing before `agent.done`): the protocol cannot cancel a turn, so that case
     /// closes the connection.
     public func endConversation() {
+        endCall(failed: false)
         guard isConversationActive else { return }
         isConversationActive = false
         if let reply, !reply.networkFinished {
@@ -312,6 +405,7 @@ public final class SessionController: ObservableObject {
         log("Speech permission or recognition failed")
         errorMessage = (error as? SpeechCaptureError)?.message ?? SpeechCaptureError.recognitionFailed.message
         // A failing recognizer must not retry in a loop.
+        endCall(failed: true)
         isConversationActive = false
         captureID = nil
         isFinalizing = false
@@ -323,7 +417,7 @@ public final class SessionController: ObservableObject {
     }
 
     private func resumeListeningIfActive() async {
-        if isConversationActive, state == .ready { await startCapture() }
+        if isConversationActive, !isMuted, state == .ready { await startCapture() }
     }
 
     public func submitCapture() async {
@@ -379,7 +473,7 @@ public final class SessionController: ObservableObject {
             guard connectionID == connection, reply?.id == pendingReply.id else { return }
             log("WebSocket send failed")
             errorMessage = "Sending to the server failed."
-            disconnect()
+            disconnect(failed: true)
         }
     }
 
@@ -430,7 +524,7 @@ public final class SessionController: ObservableObject {
                 guard let self, self.connectionID == connection, !Task.isCancelled else { return }
                 self.log("WebSocket receive or response validation failed")
                 self.errorMessage = "The connection to the server failed."
-                self.disconnect()
+                self.disconnect(failed: true)
             }
         }
     }
@@ -448,7 +542,7 @@ public final class SessionController: ObservableObject {
     private func playbackFailed() {
         log("Audio playback failed")
         errorMessage = "Audio playback failed."
-        disconnect()
+        disconnect(failed: true)
     }
 
     // The complete reply has arrived. Listening resumes only after the last chunk has played.
