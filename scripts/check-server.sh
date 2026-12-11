@@ -8,6 +8,6 @@ printf 'Working-tree changes (allowed):\n'
 git -C "$repo_dir" status --short
 swift --version
 # Default regression suite only: no locally opted-in live audio services.
-unset CONVOKE_TEST_KOKORO_URL CONVOKE_TEST_SYSTEM_VOICE
+unset CONVERSE_TEST_KOKORO_URL CONVERSE_TEST_SYSTEM_VOICE
 swift build --package-path "$repo_dir/server"
 swift test --package-path "$repo_dir/server"

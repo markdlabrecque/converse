@@ -8,7 +8,7 @@
 export const TRACKER = {
   kind: "github" as "gitlab" | "github", // picks tracker.github.mts
   host: "github.com",
-  project: "markdlabrecque/convoke", // factory:project - the GitHub repo, as gh -R takes it
+  project: "markdlabrecque/converse", // factory:project - the GitHub repo, as gh -R takes it
   // Milestone (title). The dispatcher only picks issues in it, and the ticket graph looks for
   // blockers among its open issues. undefined = every open issue in the repo.
   milestone: undefined as string | undefined, // factory:milestone

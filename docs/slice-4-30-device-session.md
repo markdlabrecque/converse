@@ -2,7 +2,7 @@
 
 ## Closure and remaining work
 
-[Issue #30](https://github.com/markdlabrecque/convoke/issues/30) is closed at the owner's explicit request after the November 16, 2026 MST acceptance session. This is an administrative closure with remaining work deferred, not full Slice 4 acceptance. [Epic #25](https://github.com/markdlabrecque/convoke/issues/25) and [dependency #27](https://github.com/markdlabrecque/convoke/issues/27) were not marked complete by this session.
+[Issue #30](https://github.com/markdlabrecque/converse/issues/30) is closed at the owner's explicit request after the November 16, 2026 MST acceptance session. This is an administrative closure with remaining work deferred, not full Slice 4 acceptance. [Epic #25](https://github.com/markdlabrecque/converse/issues/25) and [dependency #27](https://github.com/markdlabrecque/converse/issues/27) were not marked complete by this session.
 
 - Real iOS interruption and audio-route/configuration-change checks remain **Pending, deferred**.
 - Missing visible failure explanations on both development-server loss and Kokoro loss remain **Fail, acceptance discrepancies**. Playback stops and explicit recovery work, but the owner saw only Disconnected, without an error message.
@@ -10,9 +10,9 @@
 
 The [development guide](development.md#physical-checklist-and-results) contains the consolidated physical table. Historical Linux, Mac and CI results remain at their original revisions. This session does not retroactively pass failed or unavailable checks.
 
-**Later disposition:** [Slice 4](https://github.com/markdlabrecque/convoke/issues/25) was closed at the owner's request with exceptions. Real interruption and route changes remain unverified. The failure-message fix shipped in [#85](https://github.com/markdlabrecque/convoke/issues/85), but the physical server-loss and Kokoro-loss retests were waived, not passed. The original results below are unchanged.
+**Later disposition:** [Slice 4](https://github.com/markdlabrecque/converse/issues/25) was closed at the owner's request with exceptions. Real interruption and route changes remain unverified. The failure-message fix shipped in [#85](https://github.com/markdlabrecque/converse/issues/85), but the physical server-loss and Kokoro-loss retests were waived, not passed. The original results below are unchanged.
 
-**December 10, 2026 UAT:** Owner-reported on a physical iPhone, on main at or after `05845eb`, with the server started by `scripts/start-uat-server.sh` and Ollama (OpenAI-compatible endpoint) on the Mac. Pass: basic voice loop; Start, End, Disconnect and accessible status and controls ([#101](https://github.com/markdlabrecque/convoke/issues/101)); Action Button shortcut ([#100](https://github.com/markdlabrecque/convoke/issues/100), merged in [#102](https://github.com/markdlabrecque/convoke/pull/102)); audio-route change mid-conversation (speaker, wired headphones, Bluetooth); server loss partway through a reply, with the [#85](https://github.com/markdlabrecque/convoke/issues/85) disconnect message. Waived by owner, not passed: real phone-call interruption (the owner cannot trigger an incoming call and will file a bug if problems appear). Unchanged: the Kokoro-loss retest remains waived. The November 16 rows below are unchanged, and no device identifiers or transcripts were recorded.
+**December 10, 2026 UAT:** Owner-reported on a physical iPhone, on main at or after `05845eb`, with the server started by `scripts/start-uat-server.sh` and Ollama (OpenAI-compatible endpoint) on the Mac. Pass: basic voice loop; Start, End, Disconnect and accessible status and controls ([#101](https://github.com/markdlabrecque/converse/issues/101)); Action Button shortcut ([#100](https://github.com/markdlabrecque/converse/issues/100), merged in [#102](https://github.com/markdlabrecque/converse/pull/102)); audio-route change mid-conversation (speaker, wired headphones, Bluetooth); server loss partway through a reply, with the [#85](https://github.com/markdlabrecque/converse/issues/85) disconnect message. Waived by owner, not passed: real phone-call interruption (the owner cannot trigger an incoming call and will file a bug if problems appear). Unchanged: the Kokoro-loss retest remains waived. The November 16 rows below are unchanged, and no device identifiers or transcripts were recorded.
 
 ## Environment and provenance
 
@@ -20,7 +20,7 @@ The [development guide](development.md#physical-checklist-and-results) contains 
 | --- | --- |
 | Date / timezone | November 16, 2026, MST. Some GitHub comments are dated November 17 in UTC. |
 | Runtime revision | `ef74132a56668d8b614393f3a2b09eb724c8591d`. Installed iPhone revision was owner-reported. Ordinary Mac server uses this revision; EOF observations used a temporary instrumented build of the same runtime. |
-| Checkout | `/Users/mark/Projects/convoke`; clean `main` confirmed during the End, underrun and privacy checks. Temporary helpers/builds lived under `/tmp`, not in committed application sources. |
+| Checkout | `/Users/mark/Projects/converse`; clean `main` confirmed during the End, underrun and privacy checks. Temporary helpers/builds lived under `/tmp`, not in committed application sources. |
 | Mac | Apple M4 Pro development Mac; macOS 27.0.1, Xcode 27.2, per session environment record. |
 | Phone | iPhone 17, iOS 27.0.1, owner-confirmed; built-in speaker. |
 | Agent | Real local Ollama, `llama3.2`, `http://127.0.0.1:11434/v1`. No stub agent used for physical turns. |
@@ -30,7 +30,7 @@ The [development guide](development.md#physical-checklist-and-results) contains 
 | Service management | Development services in Rex, not tmux. No production or credential-store access. |
 | Physical observations | Owner-reported audio/UI/recognition behavior, not independently observed acoustic measurements or device callback tracing. Source events, service termination/restoration and temporary diagnostics were inspected directly where stated below. |
 
-The merged Mac cancellation peer correction and gate supersede the old five-assertion blocker. [Post-merge main run 43998453989](https://github.com/markdlabrecque/convoke/actions/runs/43998453989) is the session handoff's passing gate reference. The correction was fixture-only, not a production cancellation change. See the [hosted Mac evidence](development.md#hosted-mac-server-gate-evidence-issue-48) for the diagnosis and earlier actual counts. No new complete build/test suite result is inferred from the physical session.
+The merged Mac cancellation peer correction and gate supersede the old five-assertion blocker. [Post-merge main run 43998453989](https://github.com/markdlabrecque/converse/actions/runs/43998453989) is the session handoff's passing gate reference. The correction was fixture-only, not a production cancellation change. See the [hosted Mac evidence](development.md#hosted-mac-server-gate-evidence-issue-48) for the diagnosis and earlier actual counts. No new complete build/test suite result is inferred from the physical session.
 
 ## Physical results
 
@@ -67,7 +67,7 @@ The Ghostty helper timestamped Enter presses after the phone showed Waiting and 
 
 Matching request ID: `F4634AC5-60BD-44F1-A8D1-9BACDCD2C692`. Sound marker was **27.523887 s before EOF**; manually marked submission-to-sound was approximately **10.559367 s**. Human reaction/key timing is not an automated acoustic latency measurement. No latency SLA applied. Owner confirmed uninterrupted completion and return to Listening.
 
-Local artifact: `/tmp/convoke-eof-observation-E4alTh/result-1794892988060761000.json`, with matching `events.jsonl`. The helper stored timestamps/status only.
+Local artifact: `/tmp/converse-eof-observation-E4alTh/result-1794892988060761000.json`, with matching `events.jsonl`. The helper stored timestamps/status only.
 
 ### Both End windows
 
@@ -77,7 +77,7 @@ After-EOF request `8186042C-51E2-44B2-BB32-8A220BE48CE5`: source-start `863352.4
 
 All times use Mac `CLOCK_MONOTONIC`. Source EOF alone does not prove phone `agent.done` validation. The owner-confirmed Ready result and successful Start without reconnecting distinguish the controller's post-done End path; still-audible playback establishes that the queue had not drained. Internal device callbacks were not independently inspected.
 
-Artifacts under `/tmp/convoke-eof-observation-E4alTh/`:
+Artifacts under `/tmp/converse-eof-observation-E4alTh/`:
 
 - `end-before-1794893664638272000.json`
 - `end-after-1794893853604857000.json`
@@ -86,7 +86,7 @@ Artifacts under `/tmp/convoke-eof-observation-E4alTh/`:
 
 Temporary loopback relay `127.0.0.1:8882` forwarded pinned Kokoro, with no injected delay or fabricated error. A one-shot trigger killed the actual container after PCM forwarding began and at least one second had elapsed since first PCM. Synthetic integration checks passed on Linux and Mac; one unarmed real-Kokoro smoke passed before arming. This setup was only failure evidence, not latency evidence.
 
-Relative to relay request start: first PCM **3.458822 s**, kill trigger **6.298569 s**, failure completion **6.572091 s**; **1,468,058 PCM bytes** forwarded. HTTP 200/chunked; Docker kill exit 0; actual source read failed, source EOF was not reached. Convoke still listened on 8080. Owner heard a mid-word cutoff, then Disconnected without an error explanation. After restoration, owner confirmed no automatic fallback/restart and successful explicit recovery. Local artifacts: `/tmp/convoke-kokoro-observer-6VHrdj/`.
+Relative to relay request start: first PCM **3.458822 s**, kill trigger **6.298569 s**, failure completion **6.572091 s**; **1,468,058 PCM bytes** forwarded. HTTP 200/chunked; Docker kill exit 0; actual source read failed, source EOF was not reached. Converse still listened on 8080. Owner heard a mid-word cutoff, then Disconnected without an error explanation. After restoration, owner confirmed no automatic fallback/restart and successful explicit recovery. Local artifacts: `/tmp/converse-kokoro-observer-6VHrdj/`.
 
 ### Deliberately delayed underrun
 
@@ -100,41 +100,41 @@ Preflight results, separate from physical results:
 
 The owner confirmed the physical nine-second audible silence, Playing throughout, and normal resume. The guided follow-up replaced the relay's latest-request state before inspection. Consequently **no precise physical-request gate timings are claimed**. `owner-followup-state.json` records an unarmed successful follow-up, equal source/forwarded counts of 732988 bytes, no failure. Preflight timings are not relabeled as physical timings.
 
-Local artifacts: `/tmp/convoke-underrun-test/{gated-smoke.log,gated-smoke-state.json,owner-followup-state.json}`.
+Local artifacts: `/tmp/converse-underrun-test/{gated-smoke.log,gated-smoke-state.json,owner-followup-state.json}`.
 
 ## Commands and temporary setup limits
 
 Ordinary server configuration, run in Rex from the repository root:
 
 ```sh
-export CONVOKE_AGENT_BASE_URL=http://127.0.0.1:11434/v1
-export CONVOKE_AGENT_MODEL=llama3.2
-export CONVOKE_KOKORO_URL=http://127.0.0.1:8880
-export CONVOKE_KOKORO_VOICE=af_heart
-unset CONVOKE_EOF_OBSERVATION_FILE
-server/.build/debug/ConvokeServer serve --hostname 0.0.0.0 --port 8080
+export CONVERSE_AGENT_BASE_URL=http://127.0.0.1:11434/v1
+export CONVERSE_AGENT_MODEL=llama3.2
+export CONVERSE_KOKORO_URL=http://127.0.0.1:8880
+export CONVERSE_KOKORO_VOICE=af_heart
+unset CONVERSE_EOF_OBSERVATION_FILE
+server/.build/debug/ConverseServer serve --hostname 0.0.0.0 --port 8080
 ```
 
 Temporary End helpers, executed in Ghostty:
 
 ```sh
-python3 /tmp/convoke-eof-observation-E4alTh/end_windows.py before
-python3 /tmp/convoke-eof-observation-E4alTh/end_windows.py after
+python3 /tmp/converse-eof-observation-E4alTh/end_windows.py before
+python3 /tmp/converse-eof-observation-E4alTh/end_windows.py after
 ```
 
 Underrun preparation commands actually used:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 /tmp/convoke-underrun-test/self_test.py
+PYTHONDONTWRITEBYTECODE=1 python3 /tmp/converse-underrun-test/self_test.py
 # Relay was run separately in Rex; it binds only 127.0.0.1:8883.
-PYTHONDONTWRITEBYTECODE=1 python3 /tmp/convoke-underrun-test/relay.py
+PYTHONDONTWRITEBYTECODE=1 python3 /tmp/converse-underrun-test/relay.py
 # Before each armed smoke or the single physical gated request:
 curl -s -o /dev/null -w 'Arm HTTP %{http_code}\n' -X POST http://127.0.0.1:8883/arm
-CONVOKE_TEST_KOKORO_URL=http://127.0.0.1:8883 CONVOKE_KOKORO_VOICE=af_heart \
+CONVERSE_TEST_KOKORO_URL=http://127.0.0.1:8883 CONVERSE_KOKORO_VOICE=af_heart \
   swift test --package-path server --skip-build --filter ConversationTests.testKokoroSidecarSmoke
 ```
 
-For the physical underrun only, the Rex-managed server used `CONVOKE_KOKORO_URL=http://127.0.0.1:8883`. For EOF observations only, the temporary binary `/tmp/convoke-eof-observation-E4alTh/ConvokeServer` used `CONVOKE_EOF_OBSERVATION_FILE=/tmp/convoke-eof-observation-E4alTh/events.jsonl` with the direct sidecar URL. These files are session-local artifacts, not checked-in runnable test modes. They may disappear; do not assume a fresh checkout supplies them. Any future physical debug gate needs its own reviewed setup and provenance. Unit fixtures alone are not phone evidence.
+For the physical underrun only, the Rex-managed server used `CONVERSE_KOKORO_URL=http://127.0.0.1:8883`. For EOF observations only, the temporary binary `/tmp/converse-eof-observation-E4alTh/ConverseServer` used `CONVERSE_EOF_OBSERVATION_FILE=/tmp/converse-eof-observation-E4alTh/events.jsonl` with the direct sidecar URL. These files are session-local artifacts, not checked-in runnable test modes. They may disappear; do not assume a fresh checkout supplies them. Any future physical debug gate needs its own reviewed setup and provenance. Unit fixtures alone are not phone evidence.
 
 Cleanup verified after the tests: ordinary direct-to-Kokoro server listening on 8080, healthy Kokoro HTTP 200, temporary underrun relay stopped and 8883 closed. Temporary failure relay and EOF-instrumented server were also replaced/stopped. Ordinary development services were left running, not all stopped. Server replacements required explicit phone reconnects; no automatic reconnect was added.
 

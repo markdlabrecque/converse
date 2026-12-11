@@ -27,10 +27,10 @@ Run on Linux x86_64, Swift 6.4.2, November 14, 2026. Checks ran against the impl
 | --- | --- | --- |
 | `swift build --package-path server` | Pass | Exit 0 |
 | `swift test --package-path server` | Pass | Exit 0; 46 tests, 1 skipped, 0 failures. Real Kokoro smoke skipped because its opt-in URL was unset |
-| `swift test --package-path ios/Convoke` | Blocked | Exit 1: Linux has no `Combine`. Full Apple package verification remains Pending |
+| `swift test --package-path ios/Converse` | Blocked | Exit 1: Linux has no `Combine`. Full Apple package verification remains Pending |
 | Portable controller/validator/queue/lifetime tests | Pass, limited | 67 tests, 0 failures. Unchanged checked-in sources/tests copied to a temporary package with a test-only Combine stand-in. Does not test Combine publication, AVFoundation, speech capture or the real WebSocket adapter |
 | Portable suite repeated three times | Pass, limited | Each run exited 0; 67 tests, 0 failures |
-| `swiftc -frontend -parse ios/Convoke/App/PCMPlayer.swift` | Pass, syntax only | Exit 0. Does not type-check or link Apple frameworks |
+| `swiftc -frontend -parse ios/Converse/App/PCMPlayer.swift` | Pass, syntax only | Exit 0. Does not type-check or link Apple frameworks |
 | `git diff --check` | Pass | Exit 0 |
 | Full Apple Swift package tests | Pending | Needs macOS 26+ and Apple frameworks |
 | Xcode simulator build-for-testing and tests | Pending | No Xcode/Apple SDKs or simulator on this Linux host |
@@ -38,22 +38,22 @@ Run on Linux x86_64, Swift 6.4.2, November 14, 2026. Checks ran against the impl
 | Actual engine scheduling, interruptions/configuration changes, macOS voice | Pending | Requires Apple runtime; pure lifetime tests are not hardware evidence |
 | Real Kokoro/physical iPhone streaming acceptance | Pending | Not attempted here. Owner checks remain in #30 after dependencies |
 
-Temporary local logs: `/tmp/convoke-28-server-build.log`, `/tmp/convoke-28-server-tests.log`, `/tmp/convoke-28-ios-tests.log`, `/tmp/convoke-28-portable-tests.log`, `/tmp/convoke-28-portable-repeat-{1,2,3}.log`. These are not committed and contain no captured transcript or PCM.
+Temporary local logs: `/tmp/converse-28-server-build.log`, `/tmp/converse-28-server-tests.log`, `/tmp/converse-28-ios-tests.log`, `/tmp/converse-28-portable-tests.log`, `/tmp/converse-28-portable-repeat-{1,2,3}.log`. These are not committed and contain no captured transcript or PCM.
 
 ## Reproducing the limited Linux tests
 
 From the repository root, with Swift installed. This deliberately does not change production sources or pretend to replace Combine on Apple:
 
 ```sh
-CHECK=$(mktemp -d /tmp/convoke-28-check.XXXXXX)
-mkdir -p "$CHECK/Sources/Combine" "$CHECK/Sources/ConvokeCore" "$CHECK/Tests/ConvokeCoreTests"
+CHECK=$(mktemp -d /tmp/converse-28-check.XXXXXX)
+mkdir -p "$CHECK/Sources/Combine" "$CHECK/Sources/ConverseCore" "$CHECK/Tests/ConverseCoreTests"
 cat > "$CHECK/Package.swift" <<'SWIFT'
 // swift-tools-version: 6.0
 import PackageDescription
-let package = Package(name: "ConvokePortableChecks", products: [], targets: [
+let package = Package(name: "ConversePortableChecks", products: [], targets: [
     .target(name: "Combine"),
-    .target(name: "ConvokeCore", dependencies: ["Combine"]),
-    .testTarget(name: "ConvokeCoreTests", dependencies: ["ConvokeCore"])
+    .target(name: "ConverseCore", dependencies: ["Combine"]),
+    .testTarget(name: "ConverseCoreTests", dependencies: ["ConverseCore"])
 ], swiftLanguageModes: [.v5])
 SWIFT
 cat > "$CHECK/Sources/Combine/Combine.swift" <<'SWIFT'
@@ -66,9 +66,9 @@ public protocol ObservableObject: AnyObject {}
     public init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
 }
 SWIFT
-cp ios/Convoke/Core/*.swift "$CHECK/Sources/ConvokeCore/"
-cp ios/Convoke/Tests/{SessionControllerTests,ResponseTests,PCMPlaybackQueueTests,StreamingBoundsTests}.swift \
-  "$CHECK/Tests/ConvokeCoreTests/"
+cp ios/Converse/Core/*.swift "$CHECK/Sources/ConverseCore/"
+cp ios/Converse/Tests/{SessionControllerTests,ResponseTests,PCMPlaybackQueueTests,StreamingBoundsTests}.swift \
+  "$CHECK/Tests/ConverseCoreTests/"
 swift test --package-path "$CHECK"
 ```
 
