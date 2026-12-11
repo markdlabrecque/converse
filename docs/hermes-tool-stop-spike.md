@@ -1,6 +1,6 @@
 # Hermes tool-stop confirmation: bounded evidence spike
 
-For [issue 80](https://github.com/markdlabrecque/convoke/issues/80), under [epic 61](https://github.com/markdlabrecque/convoke/issues/61). Documentation and synthetic evidence only. **Research accepted via PR 81; H0 and runtime dependants remain gated.**
+For [issue 80](https://github.com/markdlabrecque/converse/issues/80), under [epic 61](https://github.com/markdlabrecque/converse/issues/61). Documentation and synthetic evidence only. **Research accepted via PR 81; H0 and runtime dependants remain gated.**
 
 ## Current disposition — evidence retained, core delivery plan superseded
 
@@ -10,9 +10,9 @@ The owner subsequently required unmodified official Hermes, no maintained fork, 
 
 ## Verdict
 
-Convoke can truthfully confirm **settlement of an exact, declared, completely accounted execution scope**, not that arbitrary work caused by a tool has stopped everywhere. Queueing serializes admission; it does not establish ownership of tool effects or join their lifetimes.
+Converse can truthfully confirm **settlement of an exact, declared, completely accounted execution scope**, not that arbitrary work caused by a tool has stopped everywhere. Queueing serializes admission; it does not establish ownership of tool effects or join their lifetimes.
 
-At accepted T, Hermes has useful source-owned root/worker/future acknowledgements and exact-generation stop signalling. It deliberately marks tool coverage unknown at the authorized-dispatch seam. That flag has no clearing path. A completed response can therefore coexist with an unconfirmed settlement indefinitely, even after all tracked workers exit. R fixes identity and payload-retention semantics, not this missing proof. Neither Convoke's cleanup consumer in [issue 70](https://github.com/markdlabrecque/convoke/issues/70) nor live acceptance in [issue 75](https://github.com/markdlabrecque/convoke/issues/75) supplies it.
+At accepted T, Hermes has useful source-owned root/worker/future acknowledgements and exact-generation stop signalling. It deliberately marks tool coverage unknown at the authorized-dispatch seam. That flag has no clearing path. A completed response can therefore coexist with an unconfirmed settlement indefinitely, even after all tracked workers exit. R fixes identity and payload-retention semantics, not this missing proof. Neither Converse's cleanup consumer in [issue 70](https://github.com/markdlabrecque/converse/issues/70) nor live acceptance in [issue 75](https://github.com/markdlabrecque/converse/issues/75) supplies it.
 
 **Feasible, recommended:** incrementally extend `OwnedExecution` with source-owned **per-invocation obligations**, explicit producer closure, typed coverage, compositional joins and exact identity fences. Use the same settlement predicate for ordinary completion and cancellation. A reviewed adapter may discharge only its own obligation; it cannot clear uncertainty from another invocation. Begin with a fixed, source-controlled foreground leaf and the closure/composition core, not arbitrary `terminal` commands. This is an implementation recommendation, not permission to change code, toolsets, permissions, memory or UX.
 
@@ -36,7 +36,7 @@ At accepted T, Hermes has useful source-owned root/worker/future acknowledgement
 
 All Hermes reads used committed objects in the independent review clone. To reproduce a citation, set `HERMES_REVIEW_CLONE` to that clone and use `git -C "$HERMES_REVIEW_CLONE" show <full-pin>:<path>`. Line ranges below refer to those exact objects. T/R are local review commits: this report does not invent public upstream URLs for them or publish them. B's public [source tree](https://github.com/NousResearch/hermes-agent/tree/3b421578588243f920886e6fe79a6faa87ea026e) is supplemental; the Git objects are the evidence.
 
-Root and relevant agent/tools/gateway instructions were read from T; Convoke's local area has no additional `AGENTS.md`. Research and writing-tests skills were read. Research was performed directly as requested, without an agent/thread delegation. No Hermes working tree, installed state, config, secrets or memory was read or changed. No fetch/push to the Hermes origin, listener call, actual terminal-tool invocation, model request, approval/stop probe, deployment or restart occurred.
+Root and relevant agent/tools/gateway instructions were read from T; Converse's local area has no additional `AGENTS.md`. Research and writing-tests skills were read. Research was performed directly as requested, without an agent/thread delegation. No Hermes working tree, installed state, config, secrets or memory was read or changed. No fetch/push to the Hermes origin, listener call, actual terminal-tool invocation, model request, approval/stop probe, deployment or restart occurred.
 
 ### Pinned primary-source index
 
@@ -104,7 +104,7 @@ T records **1 focused pass** and **143 passes / 1 existing macOS-only skip** in 
 | Remote environment / SDK / plugin work | `ProcessHandle` abstraction; SDK adapter thread + optional cancel callback; registry can poll sandbox logs | Local wrapper or transport termination proves neither remote job exit nor an already accepted action's cessation | Backend-specific durable job identity, no-further-dispatch fence and authoritative terminal join required. Otherwise unknown; no automatic retry or broad remote kill [S3,S12–S14] |
 | Late completion / notification / callback | Authority publication generation fence; pool future ack and separate callback lifetimes | Suppressing late output does not prevent side effects; future done can precede callbacks that perform cleanup or dispatch | Pre-register continuations, close producer rights, retain join through cleanup; wrong epoch/generation ack cannot close or signal successor [S1,S7,S10,S17] |
 | Host death / restart / lost in-memory join | Some host-death supervision and persisted process identities; R retains exact admission metadata | A missing map, dead root or restart cannot reconstruct lost joins; foreground group membership may already be released | Unconfirmed unless future separately approved durable closure protocol proves exact scope. Never reconstruct success from terminal receipt or PID absence [S11,S14,S17] |
-| Shared main-agent memory and other committed effects | Built-in files chosen by profile, atomically written; owner identity does not partition them; contextual thread creation alone not a join | Stop cannot undo memory/file/network commits; concurrent main agent is intentionally outside Convoke's execution ownership | Join this execution's in-flight writers where source-owned; do not stop unrelated main-agent work, reset shared state or promise memory unchanged [S15] |
+| Shared main-agent memory and other committed effects | Built-in files chosen by profile, atomically written; owner identity does not partition them; contextual thread creation alone not a join | Stop cannot undo memory/file/network commits; concurrent main agent is intentionally outside Converse's execution ownership | Join this execution's in-flight writers where source-owned; do not stop unrelated main-agent work, reset shared state or promise memory unchanged [S15] |
 
 ### Smallest source-supported local fact
 
@@ -114,7 +114,7 @@ A successful wait on an exact still-owned direct `Popen` handle establishes **th
 
 File: [`evidence/hermes_tool_stop_fixture.py`](evidence/hermes_tool_stop_fixture.py). Cheapest sufficient tiers: seven pure fact-composition units and two cases at **one fixed Python subprocess boundary**. They do not test production locking, adapter wiring, registry transfers or stop/dispatch races; those require follow-up tests against real ownership code.
 
-Command actually run in this Convoke worktree:
+Command actually run in this Converse worktree:
 
 ```sh
 python3 -I -B docs/evidence/hermes_tool_stop_fixture.py
@@ -199,17 +199,17 @@ Per-invocation closure must be monotone and generation-local. Aggregation is con
 
 At T a normal tool response plus all tracked futures still cannot acknowledge after the sticky marker. Simply adding better stop joins only makes cancellation more informative; it leaves every normal tool turn quarantined. Instead supported invocations must seal and acknowledge on their natural finally/completion path, aggregate up to root closure and permit the **next** covered turn without stop calls. Unsupported/unknown invocations still retain the lease. This does not weaken safety: it replaces a permanent undifferentiated flag only where complete positive evidence exists, not based on elapsed time, name, successful output or intention.
 
-## Convoke consequences — no policy change selected
+## Converse consequences — no policy change selected
 
 | Fact | Truthful presentation / lease consequence under existing fail-closed rule |
 | --- | --- |
 | Successful final response, execution scope not yet settled | Response completion is distinct from work settlement. Speech still requires the existing validated success/finality contract; completion alone does not authorize another owner turn. Review integration of closure into the normal turn lifecycle before rollout. |
 | Stop accepted / signal callback returned | “Stop requested”; never “all tool work stopped”. Keep cleanup ownership and active-turn lease. |
 | Exact reviewed scope terminal with complete closure evidence | May release that scope's lease under reviewed H0 contract; describe coverage accurately. No rollback or unrelated-session claim. |
-| Unknown, unsupported, lost identity/join, timeout, mismatch or restart gap | Fixed stop-unconfirmed failure, retain/quarantine owner work; no automatic retry, no forced-success cleanup, no weaker route fallback. Bounded wait bounds Convoke, not remote cessation. |
+| Unknown, unsupported, lost identity/join, timeout, mismatch or restart gap | Fixed stop-unconfirmed failure, retain/quarantine owner work; no automatic retry, no forced-success cleanup, no weaker route fallback. Bounded wait bounds Converse, not remote cessation. |
 | Transfer/persistent/remote work active outside a proved scope | Cannot silently call it stopped or release a lease requiring cessation. Needs an explicit reviewed product contract, not client-side optimism. |
 
-Keep authorization and resource selection exact to this execution; never use “stop everything in profile/session” as a substitute. Sharing main-agent memory is not sharing ownership of its concurrent work. Stop may prevent future writes only while the owned writer is actually fenced/joined; it cannot undo a file rename, memory commit, external request or main-agent write already made. No separately resettable Convoke built-in memory namespace exists. [S7,S13,S15]
+Keep authorization and resource selection exact to this execution; never use “stop everything in profile/session” as a substitute. Sharing main-agent memory is not sharing ownership of its concurrent work. Stop may prevent future writes only while the owned writer is actually fenced/joined; it cannot undo a file rename, memory commit, external request or main-agent write already made. No separately resettable Converse built-in memory namespace exists. [S7,S13,S15]
 
 ## Recommended follow-up specifications and estimates
 
@@ -243,11 +243,11 @@ These are **draft ticket specifications for coordinator review**, not filed/edit
 
 ### D. Coverage inventory and scoped H0 consumer contract — 6–10h initially
 
-**Goal:** map the actual intended enabled implementation/backend/wrapper paths to A–C's certificates or explicit unsupported reasons, then freeze bounded outward closure facts and normal/cancel semantics for Convoke. Source inventory only initially; no credentials, live discovery or configuration changes.
+**Goal:** map the actual intended enabled implementation/backend/wrapper paths to A–C's certificates or explicit unsupported reasons, then freeze bounded outward closure facts and normal/cancel semantics for Converse. Source inventory only initially; no credentials, live discovery or configuration changes.
 
 **Acceptance:** reviewed coverage manifest, conservative unknown defaults, mixed covered/unknown case, normal-completion lease release after full evidence, unknown/restart lease retention, exact identity/no retry and fixed redacted errors. **Owner decision checkpoint** if desired unrestricted tools include unjoinable work: further coverage implementation versus an explicitly approved capability/UX contract; this spike chooses neither. Do not publish `all_tool_cessation=true` for an incomplete inventory.
 
-**Consumers:** [issue 70](https://github.com/markdlabrecque/convoke/issues/70) owns client lease/cancellation/shutdown consumption; [issue 75](https://github.com/markdlabrecque/convoke/issues/75) later owns authorized real acceptance. Their existing estimates are not replaced here. Real harmless-tool/device acceptance remains Pending and needs separate authorization. R identity storage and payload expiry proceed independently; no coverage patch is bundled into R.
+**Consumers:** [issue 70](https://github.com/markdlabrecque/converse/issues/70) owns client lease/cancellation/shutdown consumption; [issue 75](https://github.com/markdlabrecque/converse/issues/75) later owns authorized real acceptance. Their existing estimates are not replaced here. Real harmless-tool/device acceptance remains Pending and needs separate authorization. R identity storage and payload expiry proceed independently; no coverage patch is bundled into R.
 
 Remote/plugin authoritative joins and post-restart proof are **not estimated implementation promises**. Discovery may establish no usable provider-side cancellation/closure mechanism. Stop and re-estimate before expanding into containment, arbitrary descendant supervision, new permissions, remote infrastructure or durable resource recovery.
 
@@ -263,4 +263,4 @@ Unknowns include completeness of tool/wrapper resource coverage, integration cor
 
 ## Review / completion boundary
 
-The spike stays within the approved **8h human-equivalent budget** (2 source / 3 bounded evidence / 2 recommendation / 1 review). No material expansion undertaken; follow-up estimates above are recommendations, not additional spike work. Deliverable acceptance is the report, pinned lifecycle evidence, safely cleaned synthetic counterexamples and a docs/evidence-only Convoke PR for review—not a runtime gate pass. Preserve this T3 worktree while the PR is unmerged; cleanup only after coordinator merge when clean and safe, never force-remove. Issue 80 and other issues remain open until coordinator acceptance.
+The spike stays within the approved **8h human-equivalent budget** (2 source / 3 bounded evidence / 2 recommendation / 1 review). No material expansion undertaken; follow-up estimates above are recommendations, not additional spike work. Deliverable acceptance is the report, pinned lifecycle evidence, safely cleaned synthetic counterexamples and a docs/evidence-only Converse PR for review—not a runtime gate pass. Preserve this T3 worktree while the PR is unmerged; cleanup only after coordinator merge when clean and safe, never force-remove. Issue 80 and other issues remain open until coordinator acceptance.

@@ -1,6 +1,6 @@
 # Hermes public-plugin reporting: telemetry, not settlement
 
-Source/document assessment for [issue 87](https://github.com/markdlabrecque/convoke/issues/87), under [epic 61](https://github.com/markdlabrecque/convoke/issues/61). **No plugin/receiver implementation, installation or runtime acceptance.** Bounded 6h human-equivalent scope: reuse/source mapping 2h, reporting/recovery contract 2h, recommendation/review 2h.
+Source/document assessment for [issue 87](https://github.com/markdlabrecque/converse/issues/87), under [epic 61](https://github.com/markdlabrecque/converse/issues/61). **No plugin/receiver implementation, installation or runtime acceptance.** Bounded 6h human-equivalent scope: reuse/source mapping 2h, reporting/recovery contract 2h, recommendation/review 2h.
 
 **Status:** Hermes integration is deferred. This assessment is retained for reference; see the [current project priority](development.md#current-priority-finish-the-server-and-ios-app).
 
@@ -14,7 +14,7 @@ No supported public-plugin-only solution to **both B2a and B2b** was established
 
 ## Provenance and reuse
 
-Read the full current issue 87 body and **all comments**, current 62/61 decisions and accepted 80/82 reports/comments through `gh-axi issue view <number> --repo markdlabrecque/convoke --comments --full`. Older comments authorizing core development are superseded by the current no-fork decision. [PR 88](https://github.com/markdlabrecque/convoke/pull/88) was already **merged**, not open, at inspection. This checkout's base `c1ce636` includes that reconciliation (original review commit `b5bc043`); no cherry-pick or merge was needed. Preserve its policy and the historical disposition of both earlier reports.
+Read the full current issue 87 body and **all comments**, current 62/61 decisions and accepted 80/82 reports/comments through `gh-axi issue view <number> --repo markdlabrecque/converse --comments --full`. Older comments authorizing core development are superseded by the current no-fork decision. [PR 88](https://github.com/markdlabrecque/converse/pull/88) was already **merged**, not open, at inspection. This checkout's base `c1ce636` includes that reconciliation (original review commit `b5bc043`); no cherry-pick or merge was needed. Preserve its policy and the historical disposition of both earlier reports.
 
 Reuse [tool-stop findings](hermes-tool-stop-spike.md) and [plugin-fit findings](hermes-plugin-lifecycle-fit.md), not their now-superseded core implementation recommendations. No repeat process fixture or broad tool survey. Their accepted T/R experiments are reference evidence only:
 
@@ -26,7 +26,7 @@ Reuse [tool-stop findings](hermes-tool-stop-spike.md) and [plugin-fit findings](
 
 The prior installation fingerprint is historical, not a new claim about loaded/running source. No installed-version upgrade or current loaded-commit verification was performed. B does not supply T's `agent.owned_execution` / `gateway.session_owned_execution` or the proposed lifecycle/recovery extensions. Reported T/R worker joins, stop-and-settle routes, epoch/admission capabilities and retention changes must not be advertised as public B APIs.
 
-All new source reads used `git -C /home/mark/Projects/hermes-convoke-control/code show <B>:<path>` / object metadata only; no working-tree reads or Hermes-origin fetch/push. Public immutable raw reads of the observer guide and plugin API manifest matched the Git objects byte-for-byte. Research was performed directly per the explicit no-agents instruction, overriding the research skill's delegation default. Writing-tests was read; no automated test/fixture/config was examined or changed for this assessment.
+All new source reads used `git -C /home/mark/Projects/hermes-converse-control/code show <B>:<path>` / object metadata only; no working-tree reads or Hermes-origin fetch/push. Public immutable raw reads of the observer guide and plugin API manifest matched the Git objects byte-for-byte. Research was performed directly per the explicit no-agents instruction, overriding the research skill's delegation default. Writing-tests was read; no automated test/fixture/config was examined or changed for this assessment.
 
 ### Pinned official primary-source index
 
@@ -51,7 +51,7 @@ Every link is pinned to **B**, never `main`. Implementation files below explain 
 
 ## Evidence matrix: what can be reported truthfully
 
-“Available identity” means actual optional callback values, **not authoritative Convoke ownership**. All observations may be absent, delayed or incomplete. [O1–O8]
+“Available identity” means actual optional callback values, **not authoritative Converse ownership**. All observations may be absent, delayed or incomplete. [O1–O8]
 
 | Supported surface | Available identity | Observed boundary / useful report | Unsupported inference |
 | --- | --- | --- | --- |
@@ -75,17 +75,17 @@ Reuse the accepted resource counterexamples; do not recreate them. O4–O12 conf
 - **Inline and background delegation:** inline interruption can signal active children, not join them; ordinary authority turn interruption deliberately leaves background delegates. Returned child result, registry terminality and public lifecycle completion do not encompass all child tools, callbacks or transferred processes. No session-wide stop/reset substitute is authorized.
 - **Remote accepted work:** local SDK return, cancellation notification, transport EOF or host process exit cannot prove remote job cessation. There is no generic public authoritative remote-join contract. Already committed network/file/memory effects are not rolled back by any stop.
 - **Continuations/transfers:** absence of new telemetry cannot fence a future callback or prove a closed resource graph. Parent completion, an empty known-resource set or balanced span counts cannot discharge missing obligations. Intentional background work needs a separately reviewed product contract, not relabelling active work as stopped.
-- **Unrelated shared memory:** the main agent can write shared built-in files outside Convoke's ownership. A Convoke lease does not lock those writers. No isolation, reset or memory-integrity claim follows from reporting.
+- **Unrelated shared memory:** the main agent can write shared built-in files outside Converse's ownership. A Converse lease does not lock those writers. No isolation, reset or memory-integrity claim follows from reporting.
 
 ## Identity and lost admission: independent blocker B2a
 
 The actual tool helper returns `task_id`, `session_id`, `tool_call_id`, `turn_id`, `api_request_id`, `conversation_id`. **It does not return authenticated owner scope, durable admission ID, runtime epoch, HTTP public run ID or execution generation.** A provider tool-call ID can be absent, repeated or scoped to another turn. Treat strings as opaque; never parse a provider attempt into a run ID. Do not import private agent/authority state to fill missing fields. [O2,O4]
 
-Convoke may privately pre-journal its local action and the fresh transcript/session identity **before submitting**. This can help route later telemetry from that transcript to a *candidate* action. It is not an atomic server-side admission binding, does not fence arbitrary effects, and does not prove the callback belongs to an exact generation. Scope candidate associations to configured upstream instance/profile + exclusive fresh transcript + active local action; reject ambiguity, shared/foreign sessions and stale generations. Multiple turns on the same socket need separate turn correlation; session match alone must not authorize attachment to the current turn. Never use guessed time windows, tool names or “only one active turn” as authority. A report can remain unbound.
+Converse may privately pre-journal its local action and the fresh transcript/session identity **before submitting**. This can help route later telemetry from that transcript to a *candidate* action. It is not an atomic server-side admission binding, does not fence arbitrary effects, and does not prove the callback belongs to an exact generation. Scope candidate associations to configured upstream instance/profile + exclusive fresh transcript + active local action; reject ambiguity, shared/foreign sessions and stale generations. Multiple turns on the same socket need separate turn correlation; session match alone must not authorize attachment to the current turn. Never use guessed time windows, tool names or “only one active turn” as authority. A report can remain unbound.
 
 Lost-response trace:
 
-1. Convoke reserves the owner lease and journals a caller-known local action. Native HTTP still creates a public run alias server-side; Runs creates its own UUID. No supported plugin callback atomically binds that local action to a durable owned admission **before execution**. [O10,O11; API contract's accepted recovery trace]
+1. Converse reserves the owner lease and journals a caller-known local action. Native HTTP still creates a public run alias server-side; Runs creates its own UUID. No supported plugin callback atomically binds that local action to a durable owned admission **before execution**. [O10,O11; API contract's accepted recovery trace]
 2. Admission/effects may occur before the first response or callback arrives. Observer cancellation shields canonical work; the native alias can disappear. The first report can arrive after effects, or never.
 3. A received report supplies observational correlation only. It cannot prove accepted/not-admitted, recover missing owner/generation authority, or safely select a stop target. A tool-free run can have no tool reports at all; a queued run has not reached these hooks.
 4. On lost acceptance before run ID, keep admission/lifetime **unknown** and the lease quarantined. No fresh POST, same-key uncertain POST replay, guessed-ID stop, database scraping or broad session stop. A 404, empty report store or expired telemetry proves neither rejection nor cessation.
@@ -98,9 +98,9 @@ This defines a bounded consumer contract for review, **not new Hermes APIs or an
 
 ### Ownership, endpoint and authentication
 
-- A future **Convoke-owned private receiver** could expose only `POST /internal/hermes-observations/v1`, loopback-bound when co-located. Remote use requires separately reviewed private TLS transport/origin; no public bind, redirect, cookies or browser access. No server is created here.
+- A future **Converse-owned private receiver** could expose only `POST /internal/hermes-observations/v1`, loopback-bound when co-located. Remote use requires separately reviewed private TLS transport/origin; no public bind, redirect, cookies or browser access. No server is created here.
 - A separate, narrowly scoped reporter credential authenticates **one configured Hermes source instance/profile**, never a phone, arbitrary owner or run. Distinct from Hermes API and phone credentials. Provisioning/storage/rotation are future owner-authorized work; no secrets are accessed or created now. Never credentials in URL, argv, payload, exception text or logs.
-- Receiver resolves source identity from the credential; the body cannot select another source/profile/owner. Only Convoke's server-held action map can attach diagnostic evidence. A valid credential plus matching session **does not confer stop/approval/lease authority**. Do not forward raw IDs or credentials to the phone.
+- Receiver resolves source identity from the credential; the body cannot select another source/profile/owner. Only Converse's server-held action map can attach diagnostic evidence. A valid credential plus matching session **does not confer stop/approval/lease authority**. Do not forward raw IDs or credentials to the phone.
 - Rotate the reporter credential without remapping it to a different source/owner. Revoke old credentials explicitly; reject old unauthorized reports, retain any existing uncertainty. Reporter-load IDs scope deduplication, not authority epochs. Unsupported Hermes revision/schema or unknown load is untrusted/unbound, never “safe”. No live version negotiation is asserted here.
 
 ### Exact finite envelope and safe statuses
@@ -157,4 +157,4 @@ Remaining gate disposition:
 
 Verification tier is **source/document consistency**, not runtime testing. Reviewed the pinned definitions against each evidence row, identity/recovery trace and failure rule; no Hermes modules imported or executed. Immutable public observer/API-manifest reads matched local B objects. An inline Python standard-library documentation check resolved **21 official B source objects / 28 citations / 24 line ranges**, **5 relative document links**, balanced Markdown fences and trailing whitespace in both changed documents; final run passed. The first range check caught an out-of-bounds middleware end line copied from historical references; corrected the citation to B's actual line 216 and reran successfully. `git diff --check` and `git diff --cached --check` passed (two Markdown files only). Root `package.json` has no configured documentation-check scripts. These checks validate references/structure, not runtime semantics automatically. No automated test suite, prior process fixture, model/device journey or live Hermes HTTP/inference/tool/approval/stop probe ran. No installed/config/permission/memory/credential access, mutation, deployment, restart, production or 1Password operation.
 
-Only this report and a narrow API-contract summary change. PR88 policy is already in the base; its other report edits remain untouched. Deliver through a documentation-only Convoke PR and sanitized issue 87 comment, without automatic closing keywords, self-merge or clearing issue 62/dependants. Keep this clean T3-managed worktree while the PR is unmerged; cleanup only when appropriate after review/merge, never force-delete uncaptured work.
+Only this report and a narrow API-contract summary change. PR88 policy is already in the base; its other report edits remain untouched. Deliver through a documentation-only Converse PR and sanitized issue 87 comment, without automatic closing keywords, self-merge or clearing issue 62/dependants. Keep this clean T3-managed worktree while the PR is unmerged; cleanup only when appropriate after review/merge, never force-delete uncaptured work.

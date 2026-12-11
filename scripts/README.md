@@ -8,7 +8,7 @@ switch branches, deploy, or change signing settings in the project.
 ## Linux / Factory
 
 ```bash
-/path/to/convoke/scripts/check-linux.sh
+/path/to/converse/scripts/check-linux.sh
 ```
 
 Runs the server build and default tests, then the existing limited portable
@@ -22,15 +22,15 @@ is not a replacement for the Mac gate.
 ## macOS / Xcode
 
 ```bash
-/path/to/convoke/scripts/check-macos.sh
+/path/to/converse/scripts/check-macos.sh
 ```
 
 Runs the server build and default tests, then delegates to
-`ios/Convoke/scripts/test-apple.sh` for real-Combine package tests, actual iOS
+`ios/Converse/scripts/test-apple.sh` for real-Combine package tests, actual iOS
 simulator tests, and an unsigned iPhoneOS build. This is stronger than the old
 script's simulator `build-for-testing` step, which did not execute tests.
 Requires macOS 26+, full Xcode 26+, Swift 6.2+, and an installed compatible iPhone
-simulator. See `ios/Convoke/README.md` for Apple test details.
+simulator. See `ios/Converse/README.md` for Apple test details.
 
 The existing Apple runner retains logs and result bundles. Set
 `APPLE_TEST_OUTPUT_DIR` to choose their parent directory and optionally
@@ -41,28 +41,28 @@ acceptance testing.
 ## Server only (either platform)
 
 ```bash
-/path/to/convoke/scripts/check-server.sh
+/path/to/converse/scripts/check-server.sh
 ```
 
 Records the revision, working-tree changes, and Swift version, then builds and
-tests the server. The server wrapper clears `CONVOKE_TEST_KOKORO_URL` and
-`CONVOKE_TEST_SYSTEM_VOICE` in its subprocess so optional live-service/audio
+tests the server. The server wrapper clears `CONVERSE_TEST_KOKORO_URL` and
+`CONVERSE_TEST_SYSTEM_VOICE` in its subprocess so optional live-service/audio
 smokes stay opt-in. The Apple runner similarly excludes optional audio checks.
 Run those separately using the instructions in the server and iOS READMEs.
 
 ## Start the server for UAT (macOS)
 
 ```bash
-/path/to/convoke/scripts/start-uat-server.sh
+/path/to/converse/scripts/start-uat-server.sh
 ```
 
-Runs `swift run ConvokeServer serve` bound to the Mac's Tailscale IPv4 address
+Runs `swift run ConverseServer serve` bound to the Mac's Tailscale IPv4 address
 (`tailscale ip -4`) on port 8080, never `0.0.0.0`. Defaults:
-`CONVOKE_AGENT_BASE_URL=http://localhost:11434/v1` and
-`CONVOKE_AGENT_MODEL=llama3.2`; values already in the environment win. A
-non-empty `CONVOKE_BIND_HOST` is kept instead of asking Tailscale; the script
-exits with an error if no address is available. If `CONVOKE_KOKORO_URL` is set
-(optionally with `CONVOKE_KOKORO_VOICE`) it is passed through; otherwise the
+`CONVERSE_AGENT_BASE_URL=http://localhost:11434/v1` and
+`CONVERSE_AGENT_MODEL=llama3.2`; values already in the environment win. A
+non-empty `CONVERSE_BIND_HOST` is kept instead of asking Tailscale; the script
+exits with an error if no address is available. If `CONVERSE_KOKORO_URL` is set
+(optionally with `CONVERSE_KOKORO_VOICE`) it is passed through; otherwise the
 macOS system voice is used. It prints these settings before starting. It does
 not start Docker, Ollama or the agent endpoint.
 

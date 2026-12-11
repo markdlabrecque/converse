@@ -1,5 +1,5 @@
 {
-  "name": "convoke-sandcastle-tools",
+  "name": "converse-sandcastle-tools",
   "private": true,
   "devDependencies": {
     "@ai-hero/sandcastle": "0.14.0",

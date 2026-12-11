@@ -1,4 +1,4 @@
-# Convoke developer setup and verification
+# Converse developer setup and verification
 
 Developer-only. There is no authentication or TLS on the server or the app. Use a trusted tailnet and restrict access on the Mac (firewall, tailnet ACLs). Tailscale does not protect other reachable interfaces.
 
@@ -6,9 +6,9 @@ This guide keeps the historical slice 3 checks and #23 complete-reply Kokoro bas
 
 ## Current priority: finish the server and iOS app
 
-Finish the voice flow using the existing OpenAI-compatible chat endpoint (for example, Ollama). The [streaming bounds and cancellation evidence review](slice-4-27-verification.md#acceptance-evidence-review) separates software acceptance from device checks. [Slice 4](https://github.com/markdlabrecque/convoke/issues/25) is closed at the owner's request with exceptions, not fully accepted: in the owner's December 10, 2026 physical-iPhone UAT (owner-reported, main at or after `05845eb`), route changes and server loss mid-reply passed, real phone-call interruption was waived by the owner, not passed, and the Kokoro-loss retest of the merged disconnect-message fix remains waived. See the [physical-device session](slice-4-30-device-session.md) for the original outcomes and the [December 10 UAT note](slice-4-30-device-session.md). Conversations now run as a CallKit call that continues in the background ([#107](https://github.com/markdlabrecque/convoke/issues/107); see the [call checklist](#call-checklist-107), all Pending). Barge-in is built and awaiting its device checks ([#114](https://github.com/markdlabrecque/convoke/issues/114)). Agent-text streaming, sentence splitting, PushKit/VoIP push, reconnect/resume, authentication, transcript storage, manual Submit and cloud recognition fallback remain out of scope.
+Finish the voice flow using the existing OpenAI-compatible chat endpoint (for example, Ollama). The [streaming bounds and cancellation evidence review](slice-4-27-verification.md#acceptance-evidence-review) separates software acceptance from device checks. [Slice 4](https://github.com/markdlabrecque/converse/issues/25) is closed at the owner's request with exceptions, not fully accepted: in the owner's December 10, 2026 physical-iPhone UAT (owner-reported, main at or after `05845eb`), route changes and server loss mid-reply passed, real phone-call interruption was waived by the owner, not passed, and the Kokoro-loss retest of the merged disconnect-message fix remains waived. See the [physical-device session](slice-4-30-device-session.md) for the original outcomes and the [December 10 UAT note](slice-4-30-device-session.md). Conversations now run as a CallKit call that continues in the background ([#107](https://github.com/markdlabrecque/converse/issues/107); see the [call checklist](#call-checklist-107), all Pending). Barge-in is built and awaiting its device checks ([#114](https://github.com/markdlabrecque/converse/issues/114)). Agent-text streaming, sentence splitting, PushKit/VoIP push, reconnect/resume, authentication, transcript storage, manual Submit and cloud recognition fallback remain out of scope.
 
-**Hermes integration is deferred.** The [basic setup](../server/README.md#hermes) ([#61](https://github.com/markdlabrecque/convoke/issues/61)), [live iPhone checklist](hermes-basic-check.md) ([#95](https://github.com/markdlabrecque/convoke/issues/95)), and [native contract and research](hermes-api-contract.md) ([#91](https://github.com/markdlabrecque/convoke/issues/91)) are retained for reference. None is required to finish or verify the server and iOS app.
+**Hermes integration is deferred.** The [basic setup](../server/README.md#hermes) ([#61](https://github.com/markdlabrecque/converse/issues/61)), [live iPhone checklist](hermes-basic-check.md) ([#95](https://github.com/markdlabrecque/converse/issues/95)), and [native contract and research](hermes-api-contract.md) ([#91](https://github.com/markdlabrecque/converse/issues/91)) are retained for reference. None is required to finish or verify the server and iOS app.
 
 ## Requirements
 
@@ -20,25 +20,25 @@ Finish the voice flow using the existing OpenAI-compatible chat endpoint (for ex
 
 ## Mac setup
 
-**Shortcut:** once the agent endpoint is running (and, for Kokoro, the sidecar with `CONVOKE_KOKORO_URL` set), run `scripts/start-uat-server.sh` from any directory. It replaces the shell commands in steps 1-3: it binds to the Mac's Tailscale address, defaults the agent variables shown in step 2, uses the macOS voice unless `CONVOKE_KOKORO_URL` is set, and prints the settings before starting. You still need to check the firewall as in step 3. See `scripts/README.md`. The manual steps below remain as reference.
+**Shortcut:** once the agent endpoint is running (and, for Kokoro, the sidecar with `CONVERSE_KOKORO_URL` set), run `scripts/start-uat-server.sh` from any directory. It replaces the shell commands in steps 1-3: it binds to the Mac's Tailscale address, defaults the agent variables shown in step 2, uses the macOS voice unless `CONVERSE_KOKORO_URL` is set, and prints the settings before starting. You still need to check the firewall as in step 3. See `scripts/README.md`. The manual steps below remain as reference.
 
 1. Find the Mac's numeric Tailscale IP: `tailscale ip -4`.
 2. Start the agent endpoint and the server in separate Rex terminals, not tmux. See `server/README.md` for the localhost-only sidecar and variables:
 
    ```sh
-   export CONVOKE_AGENT_BASE_URL=http://localhost:11434/v1
-   export CONVOKE_AGENT_MODEL=llama3.2
+   export CONVERSE_AGENT_BASE_URL=http://localhost:11434/v1
+   export CONVERSE_AGENT_MODEL=llama3.2
    # For Kokoro verification, start the Docker sidecar first, as in server/README.md.
-   export CONVOKE_KOKORO_URL=http://127.0.0.1:8880
-   unset CONVOKE_KOKORO_VOICE # default af_heart
+   export CONVERSE_KOKORO_URL=http://127.0.0.1:8880
+   unset CONVERSE_KOKORO_VOICE # default af_heart
    cd server
-   swift run ConvokeServer serve
+   swift run ConverseServer serve
    ```
 
-   To use the macOS voice instead, unset `CONVOKE_KOKORO_URL` before starting Convoke. This does not count as Kokoro verification. Restart the server whenever changing its voice configuration.
+   To use the macOS voice instead, unset `CONVERSE_KOKORO_URL` before starting Converse. This does not count as Kokoro verification. Restart the server whenever changing its voice configuration.
 
-3. The server listens on `127.0.0.1:8080` by default. For direct `ws://` access from the phone, set `CONVOKE_BIND_HOST` to the Mac's numeric tailnet address from step 1 before starting the server (or restart it with the variable set). Confirm it listens on that address and that the Mac firewall only allows the tailnet.
-4. Open `ios/Convoke/Convoke.xcodeproj`, scheme `Convoke`. Select your development team under Signing & Capabilities (signing is not tied to any account), choose the iPhone as destination, and run.
+3. The server listens on `127.0.0.1:8080` by default. For direct `ws://` access from the phone, set `CONVERSE_BIND_HOST` to the Mac's numeric tailnet address from step 1 before starting the server (or restart it with the variable set). Confirm it listens on that address and that the Mac firewall only allows the tailnet.
+4. Open `ios/Converse/Converse.xcodeproj`, scheme `Converse`. Select your development team under Signing & Capabilities (signing is not tied to any account), choose the iPhone as destination, and run.
 
 ## Automated checks
 
@@ -48,34 +48,34 @@ Run these commands from the repository root. Default suites need no model, micro
 | --- | --- | --- | --- |
 | Server | `swift build --package-path server` then `swift test --package-path server` | Swift 6.4+ for committed dependency resolution. CI uses Ubuntu 24.04, `swift:6.4.2-noble`; **Server build and tests (Linux)** in `Swift Linux` | Protocol, HTTP/source/socket gates, limits and cancellation regressions. Linux excludes macOS voice code; real Kokoro is an explicit opt-in skip. Linux alone is not Mac cancellation evidence; see the hosted Mac result below. |
 | Mac server | `swift build --package-path server` then `swift test --package-path server` | **Server build and tests (macOS)** in `Swift macOS`; hosted `xcode-27` preview image, explicitly selected `/Applications/Xcode_27.2.app` (Apple Swift 6.4.2). | Full server suite including AVAudioConverter and real upstream-close assertions; optional Kokoro and system voice remain skipped. Not iOS package or physical-device acceptance. Hosted build/tests Pass after the separately merged peer-observation fixture correction (see evidence below). |
-| Limited portable core | `bash ios/Convoke/scripts/test-portable-core.sh` | Bash and Swift 6.0+; verified in CI with Swift 6.4.2. **Limited portable core (Combine stand-in)** in `Swift Linux` | Controller, validator, queue and lifetime subset in a temporary package with a test-only Combine stand-in. Not Combine publication, Apple adapters, capture or AVAudioEngine. |
-| Apple | `bash ios/Convoke/scripts/test-apple.sh` | macOS 26+, full selected Xcode 26+, Swift 6.2+, iPhoneOS/iPhoneSimulator SDKs 26+, Python 3, Git and an installed available iPhone simulator on iOS 26+. **capture** in `iOS` | Full real-Combine Apple package tests, actual simulator `test` execution, then unsigned generic iPhoneOS compilation. No server suite, opt-in engine, real speech or physical audio evidence. An unsigned build is not a signed install or device test. |
+| Limited portable core | `bash ios/Converse/scripts/test-portable-core.sh` | Bash and Swift 6.0+; verified in CI with Swift 6.4.2. **Limited portable core (Combine stand-in)** in `Swift Linux` | Controller, validator, queue and lifetime subset in a temporary package with a test-only Combine stand-in. Not Combine publication, Apple adapters, capture or AVAudioEngine. |
+| Apple | `bash ios/Converse/scripts/test-apple.sh` | macOS 26+, full selected Xcode 26+, Swift 6.2+, iPhoneOS/iPhoneSimulator SDKs 26+, Python 3, Git and an installed available iPhone simulator on iOS 26+. **capture** in `iOS` | Full real-Combine Apple package tests, actual simulator `test` execution, then unsigned generic iPhoneOS compilation. No server suite, opt-in engine, real speech or physical audio evidence. An unsigned build is not a signed install or device test. |
 
 The Apple package needs macOS 26 for `SpeechAnalyzer`; the server's Swift 6.4 requirement is separate. Do not downgrade SDKs to make a check pass. The Apple script rejects incompatible tools/OS/SDKs and missing or invalid simulator destinations with a nonzero exit, not a passing skip. It chooses the newest installed compatible runtime, then stable device name/UDID order, without downloading runtimes. To override it:
 
 ```sh
 xcrun simctl list devices available
 # Set this to an actual available iPhone UDID from the listing.
-SIMULATOR_UDID=your-installed-iphone-udid bash ios/Convoke/scripts/test-apple.sh
+SIMULATOR_UDID=your-installed-iphone-udid bash ios/Converse/scripts/test-apple.sh
 ```
 
-The script resolves paths independently of the caller's directory. `APPLE_TEST_OUTPUT_DIR` optionally sets the parent of a unique `convoke-apple.*` results directory, otherwise under `$TMPDIR` or `/tmp`. After prerequisite validation, it prints SHA, dirty-tree state, environment and destination, retains available stage output on success or failure, including `driver.log`, `package.log`, `simulator.log`, `simulator-summary.json`, `device-build.log` and result bundles, and reports its exit status and results path. Prerequisite errors before directory creation go to stderr. A failed stage stops later stages; package/simulator summaries must contain nonzero passing tests. Inspect the failing stage, not just a build-success marker. The portable script prints XCTest output and deletes its temporary package on exit; retain terminal output if needed.
+The script resolves paths independently of the caller's directory. `APPLE_TEST_OUTPUT_DIR` optionally sets the parent of a unique `converse-apple.*` results directory, otherwise under `$TMPDIR` or `/tmp`. After prerequisite validation, it prints SHA, dirty-tree state, environment and destination, retains available stage output on success or failure, including `driver.log`, `package.log`, `simulator.log`, `simulator-summary.json`, `device-build.log` and result bundles, and reports its exit status and results path. Prerequisite errors before directory creation go to stderr. A failed stage stops later stages; package/simulator summaries must contain nonzero passing tests. Inspect the failing stage, not just a build-success marker. The portable script prints XCTest output and deletes its temporary package on exit; retain terminal output if needed.
 
-See the implemented [Linux workflow](../.github/workflows/swift-linux.yml), [Mac server workflow](../.github/workflows/swift-macos.yml), [Apple workflow](../.github/workflows/ios.yml) and [Apple script](../ios/Convoke/scripts/test-apple.sh). These workflows run on matching pull requests and pushes to main. The Mac server workflow watches `server/**`, `protocol/**` and itself; it saves available environment, build and test logs as `mac-server-results-<SHA>` for 14 days, including on failure. A failed build stops the test step; a failed test fails the job. Build and test logs include command exit codes, preserved by EXIT traps without masking failures. The [hosted image inventory](https://github.com/actions/runner-images/blob/c0f5743aeac97a0d687047af9f309b34c254b261/images/macos/xcode-27-arm64-Readme.md), retrieved during this implementation, lists Xcode 27.2 (27B52), `/Applications/Xcode_27.2.app` and macOS SDK 27.2; the [preview announcement](https://github.com/actions/runner-images/issues/14404) documents the `xcode-27` label. Xcode 27.2 provided Swift 6.4.2 in the historical Mac run below, meeting the package's Swift tools 5.9 and resolved dependencies' Swift 6.4+ requirements. The preview image can change or have limited capacity: a missing selected Xcode must fail, not silently use the iOS toolchain. Actual hosted execution is recorded below, including retained initial failures and the subsequent passing result after [PR #59](https://github.com/markdlabrecque/convoke/pull/59) corrected the test peer's read suppression. This does not close [#27](https://github.com/markdlabrecque/convoke/issues/27) or physical acceptance. Linux watches `server/**`, `ios/**`, `protocol/**` and its own workflow; Apple watches `ios/**`, `protocol/**` and its own workflow. A docs-only change outside those paths does not trigger them. Apple CI also checks fake-tool failure propagation and an invalid simulator override, and uploads `apple-results-<SHA>` diagnostics even on failure, retained for 14 days. Default Apple checks explicitly clear optional test environment variables; setting an opt-in flag on this shared command does not enable real-engine tests.
+See the implemented [Linux workflow](../.github/workflows/swift-linux.yml), [Mac server workflow](../.github/workflows/swift-macos.yml), [Apple workflow](../.github/workflows/ios.yml) and [Apple script](../ios/Converse/scripts/test-apple.sh). These workflows run on matching pull requests and pushes to main. The Mac server workflow watches `server/**`, `protocol/**` and itself; it saves available environment, build and test logs as `mac-server-results-<SHA>` for 14 days, including on failure. A failed build stops the test step; a failed test fails the job. Build and test logs include command exit codes, preserved by EXIT traps without masking failures. The [hosted image inventory](https://github.com/actions/runner-images/blob/c0f5743aeac97a0d687047af9f309b34c254b261/images/macos/xcode-27-arm64-Readme.md), retrieved during this implementation, lists Xcode 27.2 (27B52), `/Applications/Xcode_27.2.app` and macOS SDK 27.2; the [preview announcement](https://github.com/actions/runner-images/issues/14404) documents the `xcode-27` label. Xcode 27.2 provided Swift 6.4.2 in the historical Mac run below, meeting the package's Swift tools 5.9 and resolved dependencies' Swift 6.4+ requirements. The preview image can change or have limited capacity: a missing selected Xcode must fail, not silently use the iOS toolchain. Actual hosted execution is recorded below, including retained initial failures and the subsequent passing result after [PR #59](https://github.com/markdlabrecque/converse/pull/59) corrected the test peer's read suppression. This does not close [#27](https://github.com/markdlabrecque/converse/issues/27) or physical acceptance. Linux watches `server/**`, `ios/**`, `protocol/**` and its own workflow; Apple watches `ios/**`, `protocol/**` and its own workflow. A docs-only change outside those paths does not trigger them. Apple CI also checks fake-tool failure propagation and an invalid simulator override, and uploads `apple-results-<SHA>` diagnostics even on failure, retained for 14 days. Default Apple checks explicitly clear optional test environment variables; setting an opt-in flag on this shared command does not enable real-engine tests.
 
 ### Hosted Mac server gate evidence (issue #48)
 
 #### Passing result after peer-observation correction
 
-[Run 43995994730](https://github.com/markdlabrecque/convoke/actions/runs/43995994730), clean checkout `a699409f664af49777f788e5f75518fdc504d881` (PR head `0d09739`), **Pass**: build exit 0 (270.57 s); full server tests exit 0, **58 tests, 2 optional skips, 0 failures** (6.552 s). All **7 StreamingFailureTests** pass with the original three-second actual peer-close assertions; all **4 SpeechAudioAccumulatorTests** pass. Environment: macOS 27.0.1 (26A434), arm64, Xcode 27.2 (27B52), Apple Swift 6.4.2. Kokoro and system voice remain skipped, not passed. Environment/build/test logs were downloaded and inspected in [artifact 14290218759](https://github.com/markdlabrecque/convoke/actions/runs/43995994730/artifacts/14290218759), retained 14 days until December 1, 2026 at 01:36:50 UTC.
+[Run 43995994730](https://github.com/markdlabrecque/converse/actions/runs/43995994730), clean checkout `a699409f664af49777f788e5f75518fdc504d881` (PR head `0d09739`), **Pass**: build exit 0 (270.57 s); full server tests exit 0, **58 tests, 2 optional skips, 0 failures** (6.552 s). All **7 StreamingFailureTests** pass with the original three-second actual peer-close assertions; all **4 SpeechAudioAccumulatorTests** pass. Environment: macOS 27.0.1 (26A434), arm64, Xcode 27.2 (27B52), Apple Swift 6.4.2. Kokoro and system voice remain skipped, not passed. Environment/build/test logs were downloaded and inspected in [artifact 14290218759](https://github.com/markdlabrecque/converse/actions/runs/43995994730/artifacts/14290218759), retained 14 days until December 1, 2026 at 01:36:50 UTC.
 
-The initial production-lifetime hypothesis was not supported: explicit request cancellation also failed the same five assertions in [run 43994565066](https://github.com/markdlabrecque/convoke/actions/runs/43994565066). That production experiment was fully reverted. The actual correction in [PR #59](https://github.com/markdlabrecque/convoke/pull/59), merged as `99530fd04bb7f75266933c9cecedaa6a1abad066`, is fixture-only: disable pipelining assistance on the single-request upstream peer. SwiftNIO's `HTTPServerPipelineHandler` suppresses reads while `.responseEndPending`; this fixture deliberately leaves its response unfinished, preventing Darwin from observing the TCP close. Keeping reads enabled restores observation; it does not fulfill the expectation or close the fixture artificially. Production code is unchanged. A local Linux negative control that deliberately retained the open request still failed the unchanged close assertion after three seconds (exit 1); the mutation was restored and is not committed. Restored full Linux suite: 53 tests, 1 optional skip, 0 failures.
+The initial production-lifetime hypothesis was not supported: explicit request cancellation also failed the same five assertions in [run 43994565066](https://github.com/markdlabrecque/converse/actions/runs/43994565066). That production experiment was fully reverted. The actual correction in [PR #59](https://github.com/markdlabrecque/converse/pull/59), merged as `99530fd04bb7f75266933c9cecedaa6a1abad066`, is fixture-only: disable pipelining assistance on the single-request upstream peer. SwiftNIO's `HTTPServerPipelineHandler` suppresses reads while `.responseEndPending`; this fixture deliberately leaves its response unfinished, preventing Darwin from observing the TCP close. Keeping reads enabled restores observation; it does not fulfill the expectation or close the fixture artificially. Production code is unchanged. A local Linux negative control that deliberately retained the open request still failed the unchanged close assertion after three seconds (exit 1); the mutation was restored and is not committed. Restored full Linux suite: 53 tests, 1 optional skip, 0 failures.
 
-This supersedes the earlier attribution of these five timeouts to a proven production cancellation defect. It does not retrospectively change historical runs, fix the optional simulator engine issue, or complete #27/Slice 4 acceptance. The gate subsequently merged; the owner-session handoff records passing post-merge main [run 43998453989](https://github.com/markdlabrecque/convoke/actions/runs/43998453989) at runtime `ef74132`. The separate [#30 closure and physical results](slice-4-30-device-session.md) retain all deferred checks and discrepancies.
+This supersedes the earlier attribution of these five timeouts to a proven production cancellation defect. It does not retrospectively change historical runs, fix the optional simulator engine issue, or complete #27/Slice 4 acceptance. The gate subsequently merged; the owner-session handoff records passing post-merge main [run 43998453989](https://github.com/markdlabrecque/converse/actions/runs/43998453989) at runtime `ef74132`. The separate [#30 closure and physical results](slice-4-30-device-session.md) retain all deferred checks and discrepancies.
 
 #### Initial failed run (retained historical evidence)
 
-[PR #57](https://github.com/markdlabrecque/convoke/pull/57), [hosted run 43979034219](https://github.com/markdlabrecque/convoke/actions/runs/43979034219), [Mac server job](https://github.com/markdlabrecque/convoke/actions/runs/43979034219/job/133690392579): **Fail; do not merge while red.** This is real hosted integration execution, not the earlier Linux/static verification.
+[PR #57](https://github.com/markdlabrecque/converse/pull/57), [hosted run 43979034219](https://github.com/markdlabrecque/converse/actions/runs/43979034219), [Mac server job](https://github.com/markdlabrecque/converse/actions/runs/43979034219/job/133690392579): **Fail; do not merge while red.** This is real hosted integration execution, not the earlier Linux/static verification.
 
 | Evidence | Observed result |
 | --- | --- |
@@ -86,9 +86,9 @@ This supersedes the earlier attribution of these five timeouts to a proven produ
 | `SpeechAudioAccumulatorTests` | All **4** converter/accumulator cases passed, 0.098 s |
 | `StreamingFailureTests` | All **7** methods executed; **5** upstream HTTP-close assertion failures across 4 methods, 22.627 s |
 | Optional skips | Real Kokoro sidecar and system voice skipped by default; no audio hardware, real sidecars or credentials enabled |
-| Failure artifacts | Downloaded and inspected `environment.log`, `build.log`, `test.log` from [artifact 14283201882](https://github.com/markdlabrecque/convoke/actions/runs/43979034219/artifacts/14283201882), named `mac-server-results-27ea03df4a504cd4e3797d1c500a45a6849fffb7`; 14-day retention, expires November 30, 2026 at 23:32:34 UTC. Both command exit codes are retained. |
+| Failure artifacts | Downloaded and inspected `environment.log`, `build.log`, `test.log` from [artifact 14283201882](https://github.com/markdlabrecque/converse/actions/runs/43979034219/artifacts/14283201882), named `mac-server-results-27ea03df4a504cd4e3797d1c500a45a6849fffb7`; 14-day retention, expires November 30, 2026 at 23:32:34 UTC. Both command exit codes are retained. |
 
-The unchanged three-second `upstream HTTP channel closed` expectation failed in `testCancellationDuringBodyReadClosesRealUpstreamRequest`, `testCancellationDuringSlowWriteClosesRealUpstreamRequest`, `testFailedWriteClosesRealUpstreamRequest`, and both disconnect/deadline iterations of `testConversationDisconnectAndTimeoutCancelRealRequest` (source lines 138, 32, 46 and 161 respectively). Backpressure, stalled-final-done deadline and truncated-body methods passed. This reproduced the historical [#27 cancellation failure](https://github.com/markdlabrecque/convoke/issues/27), initially attributed to production lifetime; the peer-observation correction and passing evidence above supersede that diagnosis without changing issue acceptance. No retry, timeout increase, assertion change, filtering or error suppression was used. The failed test failed the job, while the always-run artifact upload succeeded.
+The unchanged three-second `upstream HTTP channel closed` expectation failed in `testCancellationDuringBodyReadClosesRealUpstreamRequest`, `testCancellationDuringSlowWriteClosesRealUpstreamRequest`, `testFailedWriteClosesRealUpstreamRequest`, and both disconnect/deadline iterations of `testConversationDisconnectAndTimeoutCancelRealRequest` (source lines 138, 32, 46 and 161 respectively). Backpressure, stalled-final-done deadline and truncated-body methods passed. This reproduced the historical [#27 cancellation failure](https://github.com/markdlabrecque/converse/issues/27), initially attributed to production lifetime; the peer-observation correction and passing evidence above supersede that diagnosis without changing issue acceptance. No retry, timeout increase, assertion change, filtering or error suppression was used. The failed test failed the job, while the always-run artifact upload succeeded.
 
 Local Linux Swift 6.4.2 verification on the same PR head: build exit 0 (43.97 s); full server tests exit 0, 51 tests, 1 Kokoro skip, 0 failures (7.968 s), all 7 StreamingFailureTests included. Apple converters and system voice are absent on Linux, not passed. Actionlint 1.7.12 passed with the documented preview label supplied via external label configuration (its built-in list lacks `xcode-27`); all embedded shell bodies passed `bash -n`. Synthetic exits 0 and 42 verified shell failure propagation and retained exit codes, not platform behavior. iOS checks and physical-device acceptance are separate and were not rerun or changed by this task.
 
@@ -97,7 +97,7 @@ Local Linux Swift 6.4.2 verification on the same PR head: build exit 0 (43.97 s)
 These are not mandatory passing PR gates. Use the existing [localhost-only Kokoro/Rex setup](../server/README.md#kokoro-speech-optional-sidecar), pinned to `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0`, bound only to `127.0.0.1:8880`, with `af_heart`. Do not add service automation or model downloads to default checks. After the optional sidecar is healthy:
 
 ```sh
-CONVOKE_TEST_KOKORO_URL=http://127.0.0.1:8880 CONVOKE_KOKORO_VOICE=af_heart \
+CONVERSE_TEST_KOKORO_URL=http://127.0.0.1:8880 CONVERSE_KOKORO_VOICE=af_heart \
   swift test --package-path server --filter testKokoroSidecarSmoke
 ```
 
@@ -109,10 +109,10 @@ Inspected actual run logs on November 15, 2026, including checked-out SHAs, envi
 
 | Run | Tested checkout SHA | Actual result |
 | --- | --- | --- |
-| Linux PR #44 [43746963280](https://github.com/markdlabrecque/convoke/actions/runs/43746963280) | `067fca98615533a5f1b21002ac98b932d593b8da`, PR merge checkout | Pass. Server build; server 51 tests, 1 skip, 0 failures; portable 73 tests, 0 skips/failures. Ubuntu 24.04, Swift 6.4.2. |
-| Linux main [43747593799](https://github.com/markdlabrecque/convoke/actions/runs/43747593799) | `adebaa0cc85a62adc77d1b9f493e5ddcd3dd7d6f` | Pass. Same environment and totals as Linux PR run. Kokoro skipped; macOS voice excluded. |
-| Apple PR #43 [43746632840](https://github.com/markdlabrecque/convoke/actions/runs/43746632840) | `f5b9e43ef24dbedf0f060de2beba996f4c1bfcc7`, PR merge checkout | Pass. Package 96 tests, 2 skips, 0 failures; simulator 89 total, 86 passed, 3 skipped, 0 failed; unsigned device `BUILD SUCCEEDED`. macOS 26.7.2, Xcode 26.6, Swift 6.3.3, iPhone 17 simulator / iOS 26.5. |
-| Apple main [43747250497](https://github.com/markdlabrecque/convoke/actions/runs/43747250497) | `cfdc615697f533b19945744b0619fe34086ead6e` | Pass. Same environment and totals as Apple PR run. Two package / three simulator real-engine tests explicitly skipped. No Mac server or physical phone execution. |
+| Linux PR #44 [43746963280](https://github.com/markdlabrecque/converse/actions/runs/43746963280) | `067fca98615533a5f1b21002ac98b932d593b8da`, PR merge checkout | Pass. Server build; server 51 tests, 1 skip, 0 failures; portable 73 tests, 0 skips/failures. Ubuntu 24.04, Swift 6.4.2. |
+| Linux main [43747593799](https://github.com/markdlabrecque/converse/actions/runs/43747593799) | `adebaa0cc85a62adc77d1b9f493e5ddcd3dd7d6f` | Pass. Same environment and totals as Linux PR run. Kokoro skipped; macOS voice excluded. |
+| Apple PR #43 [43746632840](https://github.com/markdlabrecque/converse/actions/runs/43746632840) | `f5b9e43ef24dbedf0f060de2beba996f4c1bfcc7`, PR merge checkout | Pass. Package 96 tests, 2 skips, 0 failures; simulator 89 total, 86 passed, 3 skipped, 0 failed; unsigned device `BUILD SUCCEEDED`. macOS 26.7.2, Xcode 26.6, Swift 6.3.3, iPhone 17 simulator / iOS 26.5. |
+| Apple main [43747250497](https://github.com/markdlabrecque/converse/actions/runs/43747250497) | `cfdc615697f533b19945744b0619fe34086ead6e` | Pass. Same environment and totals as Apple PR run. Two package / three simulator real-engine tests explicitly skipped. No Mac server or physical phone execution. |
 
 ### Ongoing physical-device smoke
 
@@ -130,15 +130,15 @@ Record date, tested SHA and dirty-tree state, Mac/macOS/Xcode, iPhone/iOS, agent
 
 ### Call checklist (#107)
 
-Each conversation is carried by one outgoing CallKit call named Convoke ([#107](https://github.com/markdlabrecque/convoke/issues/107)). The call owns the audio session, the app declares the `audio` and `voip` background modes (without `voip`, CallKit refuses every call as unentitled), and turns continue in the background and on the lock screen. A Live Activity on the lock screen and Dynamic Island offers End and Mute without unlocking. Ending the call ends the conversation (and disconnects if Convoke is in the background); Mute discards the utterance in progress and keeps listening off until unmuted. See [Calls](../ios/Convoke/README.md#calls) for details.
+Each conversation is carried by one outgoing CallKit call named Converse ([#107](https://github.com/markdlabrecque/converse/issues/107)). The call owns the audio session, the app declares the `audio` and `voip` background modes (without `voip`, CallKit refuses every call as unentitled), and turns continue in the background and on the lock screen. A Live Activity on the lock screen and Dynamic Island offers End and Mute without unlocking. Ending the call ends the conversation (and disconnects if Converse is in the background); Mute discards the utterance in progress and keeps listening off until unmuted. See [Calls](../ios/Converse/README.md#calls) for details.
 
 The controller rules are covered by tests with a fake call. The CallKit adapter has no automated test. The owner ran every row below on a physical iPhone 17 on December 10, 2026, on main at `f1aa8bd` (signed development build, Mac server); no device identifiers or transcripts were recorded. To repeat, run on a signed development build against the Mac server and record date, SHA, iPhone/iOS and who observed each result. Only the owner changes a row from Pending.
 
 | Check | Expected outcome | Result |
 | --- | --- | --- |
-| Call UI on Start | Tap Start conversation: iOS shows a call named Convoke (status bar or Dynamic Island) and listening starts after it connects | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
-| End from the lock screen | Lock the phone during a conversation. The Convoke Live Activity shows on the lock screen. Tap End without unlocking: the conversation ends and Convoke disconnects; no further capture | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
-| End from the Dynamic Island | End the call from the Dynamic Island with Convoke in another app: the conversation ends and Convoke disconnects | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
+| Call UI on Start | Tap Start conversation: iOS shows a call named Converse (status bar or Dynamic Island) and listening starts after it connects | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
+| End from the lock screen | Lock the phone during a conversation. The Converse Live Activity shows on the lock screen. Tap End without unlocking: the conversation ends and Converse disconnects; no further capture | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
+| End from the Dynamic Island | End the call from the Dynamic Island with Converse in another app: the conversation ends and Converse disconnects | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
 | Headset button | Press the headset's call button during a conversation: the call and conversation end | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
 | Mute and unmute | Use the Live Activity's Mute button. Mute while speaking: nothing is sent and status reads Muted. A reply already under way still plays. Unmute: listening resumes | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
 | Rapid mute and unmute | Right after a call connects, and again after switching audio route, mute and unmute ten times quickly: no crash; listening resumes or a visible error ends the conversation | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
@@ -148,12 +148,12 @@ The controller rules are covered by tests with a fake call. The CallKit adapter 
 | Barge-in while the reply is still arriving | Speak over the start of a long reply and stop quickly: the new turn is sent once the server finishes the old reply, and the session stays connected. | Pass, owner-reported December 10, 2026 on main at `e275356` |
 | Background and lock turns continue | Switch to another app, then lock the phone: complete at least two turns each way without touching the phone | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
 | Refused call | Start while another call is active (or one is refused): an error appears, nothing is captured, the connection stays as it was | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
-| Incoming phone call ends it | Receive a real phone call during a conversation and answer it: the Convoke call and conversation end; no capture continues | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
+| Incoming phone call ends it | Receive a real phone call during a conversation and answer it: the Converse call and conversation end; no capture continues | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
 | Live Activity cleared | After the call ends by any route (End conversation, Live Activity, headset, incoming phone call), the Live Activity disappears within a few seconds. | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
 | Dynamic Island | Record whether the island shows the Live Activity or only iOS's call indicator during a call; informational. | Observed, owner-reported December 10, 2026 on main at `f1aa8bd`: the island shows iOS's call indicator; long-pressing it from another app shows the Live Activity, and its End button ends the call |
-| Nothing in Recents | After several conversations, the Phone app's Recents has no Convoke entries | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
+| Nothing in Recents | After several conversations, the Phone app's Recents has no Converse entries | Pass, owner-reported December 10, 2026 on main at `f1aa8bd` |
 
-This is an ongoing smoke checklist, not a replacement for full [Slice 4 acceptance](#physical-checklist-and-results). Results above describe the [November 16 session](slice-4-30-device-session.md), not a standing pass for future revisions. The December 10, 2026 owner-reported results describe main at or after `05845eb` only. [#30](https://github.com/markdlabrecque/convoke/issues/30) is closed by owner decision with work deferred; [#25](https://github.com/markdlabrecque/convoke/issues/25) remains open. Historical failed/unrun automated rows below retain their original provenance; neither current CI nor this session retrospectively passes them.
+This is an ongoing smoke checklist, not a replacement for full [Slice 4 acceptance](#physical-checklist-and-results). Results above describe the [November 16 session](slice-4-30-device-session.md), not a standing pass for future revisions. The December 10, 2026 owner-reported results describe main at or after `05845eb` only. [#30](https://github.com/markdlabrecque/converse/issues/30) is closed by owner decision with work deferred; [#25](https://github.com/markdlabrecque/converse/issues/25) remains open. Historical failed/unrun automated rows below retain their original provenance; neither current CI nor this session retrospectively passes them.
 
 ### Recorded automated results
 
@@ -164,7 +164,7 @@ Status values are `Pending` (not run), `Pass`, or `Fail`. Only the owner changes
 | Check | Where run | Status | Output / notes |
 | --- | --- | --- | --- |
 | `swift build` and `swift test` in `server/` | Mac, macOS 27.0.1 | Pass | Exit 0; 35 tests, 2 skipped, 0 failures. Optional real Kokoro and system-voice smoke tests not enabled. |
-| `swift test` in `ios/Convoke` | Mac, macOS 27.0.1 | Pass | Exit 0; 64 tests, 0 failures. |
+| `swift test` in `ios/Converse` | Mac, macOS 27.0.1 | Pass | Exit 0; 64 tests, 0 failures. |
 | `xcodebuild ... build-for-testing` (simulator) | Mac, Xcode 27.2 | Pass | Exit 0; `** TEST BUILD SUCCEEDED **`. Compiled tests only; no simulator test execution. |
 | `xcodebuild ... -sdk iphoneos build` (device, unsigned) | Mac, Xcode 27.2 | Pass | Exit 0; `** BUILD SUCCEEDED **`. |
 | `xcodebuild ... test` (simulator execution) | Mac, Xcode 27.2; iPhone 17 simulator, iOS 27.2 | Pass | Exit 0; 58 tests, 0 failures; `** TEST SUCCEEDED **`. |
@@ -173,9 +173,9 @@ Status values are `Pending` (not run), `Pass`, or `Fail`. Only the owner changes
 
 The Linux container used for the documentation task has no Swift, Xcode or Apple SDKs, so no Swift check was run there.
 
-The four Mac checks above were run locally by the coding agent at the owner's request on 2026-11-11 at 22:41 MST, against commit `73e6d960b7ed2c55583ab1d75f3b37ab94428569`, with documentation edits and an untracked `bash.sh` present. Environment: macOS 27.0.1, Xcode 27.2 (27B52), Apple Swift 6.4.2. Full command output is in `/tmp/convoke-mac-checks.kpGeOc/{server,ios-package,simulator,device}.log`; these local temporary files are not committed.
+The four Mac checks above were run locally by the coding agent at the owner's request on 2026-11-11 at 22:41 MST, against commit `73e6d960b7ed2c55583ab1d75f3b37ab94428569`, with documentation edits and an untracked `bash.sh` present. Environment: macOS 27.0.1, Xcode 27.2 (27B52), Apple Swift 6.4.2. Full command output is in `/tmp/converse-mac-checks.kpGeOc/{server,ios-package,simulator,device}.log`; these local temporary files are not committed.
 
-Simulator tests were subsequently executed locally on 2026-11-11 at 23:00 MST against commit `20ad871`, using destination `platform=iOS Simulator,id=E58183BA-D034-4773-B504-D1053EE3141E`. Output: `/tmp/convoke-mac-checks.kpGeOc/simulator-tests.log`. All five Mac checks now pass.
+Simulator tests were subsequently executed locally on 2026-11-11 at 23:00 MST against commit `20ad871`, using destination `platform=iOS Simulator,id=E58183BA-D034-4773-B504-D1053EE3141E`. Output: `/tmp/converse-mac-checks.kpGeOc/simulator-tests.log`. All five Mac checks now pass.
 
 ## Physical-iPhone acceptance checklist
 
@@ -234,7 +234,7 @@ Result column: `Pending`, `Pass` or `Fail`, with notes.
 | --- | --- | --- | --- |
 | 18 | Deny microphone permission in Settings, tap Start conversation | Visible message that microphone access is denied; app returns to Connected; no retry loop | Pass |
 | 19 | Stop the server while Listening or Playing | Visible connection error; app shows Disconnected; no automatic reconnect | Pass |
-| 20 | Background the app during a conversation | Capture and playback stop and the connection closes; no background audio | Pass, owner-reported physical-device check. Superseded by [#107](https://github.com/markdlabrecque/convoke/issues/107): conversations now continue in the background during a call; see the [call checklist](#call-checklist-107) |
+| 20 | Background the app during a conversation | Capture and playback stop and the connection closes; no background audio | Pass, owner-reported physical-device check. Superseded by [#107](https://github.com/markdlabrecque/converse/issues/107): conversations now continue in the background during a call; see the [call checklist](#call-checklist-107) |
 | 21 | Tap Disconnect during a conversation | Everything stops; status Disconnected | Pass, owner-reported physical-device check |
 | 22 | Speak a very long turn if possible (over 16384 UTF-8 bytes within 300 s) | "That was too long to send" appears and listening continues; nothing is sent | Pending (earlier pass at 4096 UTF-8 bytes) |
 | 23 | Review the Xcode device console and server log after a session | No transcript or reply text and no audio in either log | Pass |
@@ -247,11 +247,11 @@ Start the localhost-only CPU sidecar using `server/README.md`, wait for `/health
 
 ```sh
 cd server
-CONVOKE_TEST_KOKORO_URL=http://127.0.0.1:8880 CONVOKE_KOKORO_VOICE=af_heart \
+CONVERSE_TEST_KOKORO_URL=http://127.0.0.1:8880 CONVERSE_KOKORO_VOICE=af_heart \
   swift test --filter testKokoroSidecarSmoke
 ```
 
-The smoke test uses a stub agent. For real replies, start Ollama with `llama3.2` installed and start Convoke with all three variables from Mac setup, including `CONVOKE_KOKORO_URL`. Connect the physical iPhone, tap Start conversation once, and complete three consecutive turns without touching the phone. Each reply must play fully, then Listening must resume automatically. Use a follow-up that depends on an earlier turn to check retained agent context. End the conversation after the third reply. Record outcomes only, not words spoken or audio.
+The smoke test uses a stub agent. For real replies, start Ollama with `llama3.2` installed and start Converse with all three variables from Mac setup, including `CONVERSE_KOKORO_URL`. Connect the physical iPhone, tap Start conversation once, and complete three consecutive turns without touching the phone. Each reply must play fully, then Listening must resume automatically. Use a follow-up that depends on an earlier turn to check retained agent context. End the conversation after the third reply. Record outcomes only, not words spoken or audio.
 
 ### Recorded Kokoro results
 
@@ -259,28 +259,28 @@ Local checks run by the coding agent during the November 11-12 2026 session. The
 
 | Check | Status | Actual result |
 | --- | --- | --- |
-| CPU sidecar image | Pass | `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0`, pulled digest `sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44`; container `convoke-kokoro` |
+| CPU sidecar image | Pass | `ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0`, pulled digest `sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44`; container `converse-kokoro` |
 | Localhost-only binding | Pass | Docker inspect reports `8880/tcp` published only at `127.0.0.1:8880` |
 | Health | Pass | `/health` returned `{"status":"healthy"}` |
 | Real Kokoro smoke test, stub agent | Pass | 1 test, 0 failures. `af_heart`, 102326 non-silent PCM bytes, 2.132 s audio, 7 chunks, first chunk 0.975 s, total 0.977 s |
 | Real agent reply through Kokoro, local WebSocket | Pass | Ollama `llama3.2:latest`, Kokoro `af_heart`; nonempty agent text followed by 401710 non-silent PCM bytes, 25 sequential chunks and matching `agent.done`; total 5.457 s. No transcript or audio saved by the check. Not iPhone playback evidence. |
-| Server build and full suite with real Kokoro enabled | Pass | November 12 at 05:51 MST. `swift build`, then `CONVOKE_TEST_KOKORO_URL=http://127.0.0.1:8880 CONVOKE_KOKORO_VOICE=af_heart swift test`. Exit 0; 35 tests, 1 skipped, 0 failures. Only the optional macOS voice smoke test skipped. Kokoro rerun produced 102496 bytes in 7 chunks, first chunk 0.795 s, total 0.800 s. |
+| Server build and full suite with real Kokoro enabled | Pass | November 12 at 05:51 MST. `swift build`, then `CONVERSE_TEST_KOKORO_URL=http://127.0.0.1:8880 CONVERSE_KOKORO_VOICE=af_heart swift test`. Exit 0; 35 tests, 1 skipped, 0 failures. Only the optional macOS voice smoke test skipped. Kokoro rerun produced 102496 bytes in 7 chunks, first chunk 0.795 s, total 0.800 s. |
 | Physical iPhone turn 1 | Pass | Owner confirmed a real reply played fully and Listening resumed without touching the phone |
 | Physical iPhone turn 2 | Pass | Owner confirmed another complete reply and automatic return to Listening |
 | Physical iPhone turn 3 | Pass | Owner confirmed a third complete reply and automatic return to Listening, with earlier context retained |
 
-The owner reported all three physical turns passing on November 12 2026 and confirmed the same iPhone 17 / iOS 27.0.1 and M4 Pro / macOS 27.0.1 / Xcode 27.2 environment. Convoke ran from the base commit above with documentation-only working-tree edits, configured explicitly for local Ollama `llama3.2` and Kokoro `af_heart`. Ollama and Convoke were started in separate Rex tabs in the Convoke session. Physical results are owner-reported, not independently observed by the coding agent, and were not copied from the earlier session. All #23 checks passed.
+The owner reported all three physical turns passing on November 12 2026 and confirmed the same iPhone 17 / iOS 27.0.1 and M4 Pro / macOS 27.0.1 / Xcode 27.2 environment. Converse ran from the base commit above with documentation-only working-tree edits, configured explicitly for local Ollama `llama3.2` and Kokoro `af_heart`. Ollama and Converse were started in separate Rex tabs in the Converse session. Physical results are owner-reported, not independently observed by the coding agent, and were not copied from the earlier session. All #23 checks passed.
 
 ## Slice 4 streaming verification
 
-This is the #30 verification record for epic #25. Issue #30 is **closed at owner request**, not fully accepted. The [November 16 physical session and closure record](slice-4-30-device-session.md) supplies the current owner-reported results, source evidence, privacy confirmation and deferred work. The [physical table](#physical-checklist-and-results) below is consolidated; automated tables remain dated historical records, not newly rerun results. The Mac cancellation diagnosis was superseded by the [passing fixture correction](#passing-result-after-peer-observation-correction), not by Linux passes. The later [disconnect-message fix](https://github.com/markdlabrecque/convoke/issues/85) shipped, but the owner waived the physical server-loss and sidecar-loss retests. Real interruption and route checks remained deferred at that point. On December 10, 2026 (owner-reported): the server-loss retest Pass, the sidecar/Kokoro-loss retest still waived, route changes Pass, and real phone-call interruption waived by the owner, not passed. See the [streaming evidence review](slice-4-27-verification.md#acceptance-evidence-review) for what the later simulator pass establishes.
+This is the #30 verification record for epic #25. Issue #30 is **closed at owner request**, not fully accepted. The [November 16 physical session and closure record](slice-4-30-device-session.md) supplies the current owner-reported results, source evidence, privacy confirmation and deferred work. The [physical table](#physical-checklist-and-results) below is consolidated; automated tables remain dated historical records, not newly rerun results. The Mac cancellation diagnosis was superseded by the [passing fixture correction](#passing-result-after-peer-observation-correction), not by Linux passes. The later [disconnect-message fix](https://github.com/markdlabrecque/converse/issues/85) shipped, but the owner waived the physical server-loss and sidecar-loss retests. Real interruption and route checks remained deferred at that point. On December 10, 2026 (owner-reported): the server-loss retest Pass, the sidecar/Kokoro-loss retest still waived, route changes Pass, and real phone-call interruption waived by the owner, not passed. See the [streaming evidence review](slice-4-27-verification.md#acceptance-evidence-review) for what the later simulator pass establishes.
 
 ### Initial Linux environment and provenance
 
 | Field | Actual value for the initial Linux verification |
 | --- | --- |
 | Date | November 14, 2026, run started 11:58 MST |
-| Checkout / branch | `/home/mark/Projects/convoke/code/main`, `slice-4-30`, created from fetched `origin/main` in this existing checkout |
+| Checkout / branch | `/home/mark/Projects/converse/code/main`, `slice-4-30`, created from fetched `origin/main` in this existing checkout |
 | Tested runtime commit | `06fc49c8c4fc55eff7d2ed2c3fac1714684eac1f`, merged #29 / PR #35. This PR changes documentation only |
 | Working tree at test start | No tracked edits; only existing untracked `docs/hands-free-plan.html` and `docs/hands-free-plan.packed.html`. Both left untouched/uncommitted; sibling `code/develop` not used |
 | Host / Swift | Linux `7.2.15-1-omarchy`, x86_64; Swift 6.4.2, target `x86_64-unknown-linux-gnu` |
@@ -305,8 +305,8 @@ git fetch origin
 git switch -c slice-4-30 origin/main
 swift build --package-path server
 swift test --package-path server
-swift test --package-path ios/Convoke
-bash ios/Convoke/scripts/test-portable-core.sh
+swift test --package-path ios/Converse
+bash ios/Converse/scripts/test-portable-core.sh
 xcrun simctl list devices available
 command -v xcodebuild
 ```
@@ -314,18 +314,18 @@ command -v xcodebuild
 The initial localhost health probe exited 7. Docker and the pinned image were available, so a local sidecar was started rather than leaving that check unattempted:
 
 ```sh
-rex new convoke-30-smoke --cwd /home/mark/Projects/convoke/code/main -- bash -lc \
-  'exec docker run --rm --log-driver none --name convoke-30-kokoro -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0 >/dev/null 2>&1'
+rex new converse-30-smoke --cwd /home/mark/Projects/converse/code/main -- bash -lc \
+  'exec docker run --rm --log-driver none --name converse-30-kokoro -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0 >/dev/null 2>&1'
 # Retry health until successful before testing. Do not save response bodies.
 curl --fail --silent --max-time 2 --output /dev/null http://127.0.0.1:8880/health
-docker port convoke-30-kokoro
-docker inspect convoke-30-kokoro --format '{{.HostConfig.LogConfig.Type}} {{.Image}}'
+docker port converse-30-kokoro
+docker inspect converse-30-kokoro --format '{{.HostConfig.LogConfig.Type}} {{.Image}}'
 docker image inspect ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0 --format '{{json .RepoDigests}}'
-CONVOKE_TEST_KOKORO_URL=http://127.0.0.1:8880 CONVOKE_KOKORO_VOICE=af_heart \
+CONVERSE_TEST_KOKORO_URL=http://127.0.0.1:8880 CONVERSE_KOKORO_VOICE=af_heart \
   swift test --package-path server --filter testKokoroSidecarSmoke
-CONVOKE_TEST_KOKORO_URL=http://127.0.0.1:8880 CONVOKE_KOKORO_VOICE=af_heart \
+CONVERSE_TEST_KOKORO_URL=http://127.0.0.1:8880 CONVERSE_KOKORO_VOICE=af_heart \
   swift test --package-path server
-docker stop convoke-30-kokoro
+docker stop converse-30-kokoro
 ```
 
 | Check | Status | Actual output / limit |
@@ -355,21 +355,21 @@ Opt-in smoke timing output, all seconds relative to **one monotonic request star
 
 These prove source/wire delivery before source EOF in these short synthetic replies. They do **not** prove the iPhone started speaking before EOF. The measured first-wire-to-EOF window is only a few milliseconds, far less than the intended 200 ms startup buffer. A long real reply and physical evidence are still required. No latency SLA is invented.
 
-Local logs: `/tmp/convoke-30-server-build.log`, `/tmp/convoke-30-server-tests.log`, `/tmp/convoke-30-ios-tests.log`, `/tmp/convoke-30-portable-tests.log`, `/tmp/convoke-30-smoke.log`, `/tmp/convoke-30-server-real-tests.log`, `/tmp/convoke-30-http-gates.log`, `/tmp/convoke-30-turn-gates.log`. The initial Linux run used no production, 1Password, remote-machine change, new thread, subagent, automatic fallback or persisted transcript/audio.
+Local logs: `/tmp/converse-30-server-build.log`, `/tmp/converse-30-server-tests.log`, `/tmp/converse-30-ios-tests.log`, `/tmp/converse-30-portable-tests.log`, `/tmp/converse-30-smoke.log`, `/tmp/converse-30-server-real-tests.log`, `/tmp/converse-30-http-gates.log`, `/tmp/converse-30-turn-gates.log`. The initial Linux run used no production, 1Password, remote-machine change, new thread, subagent, automatic fallback or persisted transcript/audio.
 
 ### Mac follow-up after owner-authorized SSH
 
-On November 14, 2026 the owner authorized SSH to `macbook` and updates to `~/Projects/convoke`. The agent inspected a clean checkout on `issue-23-kokoro-verification`, fetched origin, and created local `slice-4-30` tracking the existing PR branch at `1fd8bce8843d10f3a0bfa0bb02152c4aa310fcb9`. Initial checks tested that commit. Final checks tested that runtime plus the opt-in tests added to `ios/Convoke/Tests/PCMPlayerTests.swift`; no production source changed.
+On November 14, 2026 the owner authorized SSH to `macbook` and updates to `~/Projects/converse`. The agent inspected a clean checkout on `issue-23-kokoro-verification`, fetched origin, and created local `slice-4-30` tracking the existing PR branch at `1fd8bce8843d10f3a0bfa0bb02152c4aa310fcb9`. Initial checks tested that commit. Final checks tested that runtime plus the opt-in tests added to `ios/Converse/Tests/PCMPlayerTests.swift`; no production source changed.
 
 | Field | Actual Mac environment |
 | --- | --- |
 | Date / time | November 14, 2026, started 12:49 MST |
-| Host / path | `macbook`, `/Users/mark/Projects/convoke` |
+| Host / path | `macbook`, `/Users/mark/Projects/converse` |
 | Hardware / OS | Apple M4 Pro, arm64; macOS 27.0.1, build 26A434 |
 | Xcode / Swift | Xcode 27.2, build 27B52; Apple Swift 6.4.2, target arm64-apple-macosx27.0.0 |
 | Simulator used | iPhone 17, iOS 27.2; UDID `E58183BA-D034-4773-B504-D1053EE3141E`, present in `xcrun simctl list devices available` |
 | Device | No physical iPhone session or result |
-| Existing services | Local Ollama, Convoke and pinned `convoke-kokoro` were already running. None was stopped, restarted or reconfigured |
+| Existing services | Local Ollama, Converse and pinned `converse-kokoro` were already running. None was stopped, restarted or reconfigured |
 | Mac sidecar | Docker Engine 29.8.2; pinned v0.10.0 digest matches the Linux record; localhost-only binding. Existing container uses `json-file` logging, so no new speech requests were sent through it |
 
 From Mac repo root, these were run over SSH. Service processes were not started; no tmux, production, credential store, transcript/audio capture or new thread/subagent was used. The new runtime tests synthesize **silence in memory**, not speech, and capture no audio.
@@ -378,22 +378,22 @@ From Mac repo root, these were run over SSH. Service processes were not started;
 swift build --package-path server
 swift test --package-path server
 swift test --package-path server --filter StreamingFailureTests
-CONVOKE_TEST_SYSTEM_VOICE=1 swift test --package-path server --filter testSystemVoiceSmoke
-CONVOKE_TEST_SYSTEM_VOICE=1 swift test --package-path server
-swift test --package-path ios/Convoke
-CONVOKE_TEST_AUDIO_ENGINE=1 swift test --package-path ios/Convoke
-CONVOKE_TEST_AUDIO_ENGINE=1 swift test --package-path ios/Convoke --filter PCMPlayerRuntimeTests
-xcodebuild -project ios/Convoke/Convoke.xcodeproj -scheme Convoke \
+CONVERSE_TEST_SYSTEM_VOICE=1 swift test --package-path server --filter testSystemVoiceSmoke
+CONVERSE_TEST_SYSTEM_VOICE=1 swift test --package-path server
+swift test --package-path ios/Converse
+CONVERSE_TEST_AUDIO_ENGINE=1 swift test --package-path ios/Converse
+CONVERSE_TEST_AUDIO_ENGINE=1 swift test --package-path ios/Converse --filter PCMPlayerRuntimeTests
+xcodebuild -project ios/Converse/Converse.xcodeproj -scheme Converse \
   -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
   CODE_SIGNING_ALLOWED=NO build-for-testing
-xcodebuild -project ios/Convoke/Convoke.xcodeproj -scheme Convoke \
+xcodebuild -project ios/Converse/Converse.xcodeproj -scheme Converse \
   -destination 'platform=iOS Simulator,id=E58183BA-D034-4773-B504-D1053EE3141E' \
   CODE_SIGNING_ALLOWED=NO test
-TEST_RUNNER_CONVOKE_TEST_AUDIO_ENGINE=1 xcodebuild \
-  -project ios/Convoke/Convoke.xcodeproj -scheme Convoke \
+TEST_RUNNER_CONVERSE_TEST_AUDIO_ENGINE=1 xcodebuild \
+  -project ios/Converse/Converse.xcodeproj -scheme Converse \
   -destination 'platform=iOS Simulator,id=E58183BA-D034-4773-B504-D1053EE3141E' \
   CODE_SIGNING_ALLOWED=NO test
-xcodebuild -project ios/Convoke/Convoke.xcodeproj -scheme Convoke \
+xcodebuild -project ios/Converse/Converse.xcodeproj -scheme Converse \
   -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
 
@@ -407,7 +407,7 @@ xcodebuild -project ios/Convoke/Convoke.xcodeproj -scheme Convoke \
 | Initial Apple iOS package | Pass | Exit 0; 94 tests, 0 failures, including macOS-only live WebSocket tests. No fake Combine |
 | Final Apple iOS package with actual engine enabled | Pass | Exit 0; 96 tests, 0 failures, no skips. Includes two new macOS AVAudioEngine runtime tests |
 | Focused actual macOS engine tests | Pass | Exit 0; 2 tests, 0 failures. Three additional focused repeats each pass with 2 tests, 0 failures |
-| Limited Linux core follow-up after adding opt-in tests | Pass | `bash ios/Convoke/scripts/test-portable-core.sh`, exit 0; 73 tests, 0 failures. Apple-only additions are excluded on Linux, not counted as passing |
+| Limited Linux core follow-up after adding opt-in tests | Pass | `bash ios/Converse/scripts/test-portable-core.sh`, exit 0; 73 tests, 0 failures. Apple-only additions are excluded on Linux, not counted as passing |
 | Simulator build-for-testing | Pass | Exit 0; `** TEST BUILD SUCCEEDED **`, rerun after adding tests |
 | Initial simulator tests | Pass | Exit 0; 86 tests, 0 failures, `** TEST SUCCEEDED **`, before new opt-in tests |
 | Final default simulator tests | Pass | Exit 0; 89 tests, 3 explicit opt-in engine skips, 0 failures, `** TEST SUCCEEDED **` |
@@ -429,28 +429,28 @@ A temporary sizes/content-free lifetime probe in `BodyPuller` showed its deiniti
 
 #### Simulator audio initialization blocker
 
-Opt-in tests exercise the real adapter only when `CONVOKE_TEST_AUDIO_ENGINE=1`. Xcode receives it through `TEST_RUNNER_CONVOKE_TEST_AUDIO_ENGINE=1`. The default suite deliberately skips them because it must remain usable without an audio route. An experimental app-hosted test runner also hit the same RPC timeout, so simply adding a test host did not solve it. Temporary project/host changes were reverted; no speculative runner change is included. A command-line host override also failed at linking and was discarded. The normal simulator build/test passed and this historical opt-in run failed. A [later opt-in rerun](slice-4-27-verification.md#acceptance-evidence-review) passed all three tests. Neither run establishes physical-device interruption or route behavior.
+Opt-in tests exercise the real adapter only when `CONVERSE_TEST_AUDIO_ENGINE=1`. Xcode receives it through `TEST_RUNNER_CONVERSE_TEST_AUDIO_ENGINE=1`. The default suite deliberately skips them because it must remain usable without an audio route. An experimental app-hosted test runner also hit the same RPC timeout, so simply adding a test host did not solve it. Temporary project/host changes were reverted; no speculative runner change is included. A command-line host override also failed at linking and was discarded. The normal simulator build/test passed and this historical opt-in run failed. A [later opt-in rerun](slice-4-27-verification.md#acceptance-evidence-review) passed all three tests. Neither run establishes physical-device interruption or route behavior.
 
-Mac logs are under `/tmp/convoke-30-mac-*.log`: `server-build`, `server-tests`, `cancellation-repeat`, `system-voice`, `server-final`, `ios-tests`, `ios-final`, `engine-tests`, `engine-repeat-{1,2,3}`, `simulator-build-final`, `simulator-default-final`, `simulator-final`, `simulator-hosted-final`, and `device-build-final`. They are local build/test diagnostics, not committed recordings. Inspecting service transcripts or device logs was not needed. The follow-up Linux log is `/tmp/convoke-30-portable-followup.log`. The selected simulator was Shutdown at completion, matching its initial state; other booted simulators were left alone.
+Mac logs are under `/tmp/converse-30-mac-*.log`: `server-build`, `server-tests`, `cancellation-repeat`, `system-voice`, `server-final`, `ios-tests`, `ios-final`, `engine-tests`, `engine-repeat-{1,2,3}`, `simulator-build-final`, `simulator-default-final`, `simulator-final`, `simulator-hosted-final`, and `device-build-final`. They are local build/test diagnostics, not committed recordings. Inspecting service transcripts or device logs was not needed. The follow-up Linux log is `/tmp/converse-30-portable-followup.log`. The selected simulator was Shutdown at completion, matching its initial state; other booted simulators were left alone.
 
 ### Completed-harness refresh, November 15, 2026
 
-Historical November 15 snapshot: this follow-up for [#42](https://github.com/markdlabrecque/convoke/issues/42) applies the completed [#38](https://github.com/markdlabrecque/convoke/issues/38) automation to Slice 4. It added software evidence, not physical acceptance; #30 and #25 were open at that time. All Pending/Fail statements within this refresh describe that date, not current status. For later Mac cancellation resolution, physical passes and owner-directed #30 closure, see the [November 16 session record](slice-4-30-device-session.md). Historical tables are preserved.
+Historical November 15 snapshot: this follow-up for [#42](https://github.com/markdlabrecque/converse/issues/42) applies the completed [#38](https://github.com/markdlabrecque/converse/issues/38) automation to Slice 4. It added software evidence, not physical acceptance; #30 and #25 were open at that time. All Pending/Fail statements within this refresh describe that date, not current status. For later Mac cancellation resolution, physical passes and owner-directed #30 closure, see the [November 16 session record](slice-4-30-device-session.md). Historical tables are preserved.
 
 #### Revision and evidence inspected
 
-The tested integrated `main` revision is [`94a35a7509a778b75b0b57215690b730425ecd2f`](https://github.com/markdlabrecque/convoke/commit/94a35a7509a778b75b0b57215690b730425ecd2f). It includes Linux PR #44 at `adebaa0`, Apple PR #43 at `cfdc615`, and command/evidence guide PR #45 at `94a35a7`. All three are ancestors of this checkout. This refresh changes documentation only.
+The tested integrated `main` revision is [`94a35a7509a778b75b0b57215690b730425ecd2f`](https://github.com/markdlabrecque/converse/commit/94a35a7509a778b75b0b57215690b730425ecd2f). It includes Linux PR #44 at `adebaa0`, Apple PR #43 at `cfdc615`, and command/evidence guide PR #45 at `94a35a7`. All three are ancestors of this checkout. This refresh changes documentation only.
 
 On November 15, the agent inspected the full exact-SHA job logs with `gh-axi run view RUN --log`, checked the run API's `head_sha`, and downloaded the Apple artifact with `gh-axi run download 43748973393`. This is direct inspection of hosted CI evidence, not a new local Apple run or owner-reported device result. The Apple `driver.log` reports an empty dirty-tree state. Linux jobs log the same checkout SHA but do not separately print a dirty-tree status. The local documentation checkout was clean before this edit; no local runtime test result is claimed.
 
 | Evidence | Actual environment and result |
 | --- | --- |
-| [Linux run 43748973341](https://github.com/markdlabrecque/convoke/actions/runs/43748973341), jobs [server](https://github.com/markdlabrecque/convoke/actions/runs/43748973341/job/132918462256) and [portable core](https://github.com/markdlabrecque/convoke/actions/runs/43748973341/job/132918462273) | November 15, 18:50 UTC start; Ubuntu 24.04 hosted runners, `swift:6.4.2-noble`, Swift 6.4.2, `x86_64-unknown-linux-gnu`. Server build Pass; server XCTest total 51, 1 skip, 0 failures, so 50 passed. Portable total 73, 0 skips/failures. |
-| [Apple run 43748973393](https://github.com/markdlabrecque/convoke/actions/runs/43748973393/job/132918462523) | November 15, 18:50 UTC start; macOS 26.7.2 build 25G332, arm64; Xcode 26.6 build 17F113; Apple Swift 6.3.3, target `arm64-apple-macosx26.0`; iPhoneOS and simulator SDK 26.5. Real-Combine package total 96, 2 skips, 0 failures, so 94 passed. Simulator total 89, 3 skips, 0 failures, so 86 passed. Unsigned generic iPhoneOS build Pass. Shared command exits 0. |
-| [Apple artifact 14175428048](https://github.com/markdlabrecque/convoke/actions/runs/43748973393/artifacts/14175428048) | Downloaded and inspected `convoke-apple.dTWUSG/{driver.log,package.log,simulator.log,simulator-summary.json,device-build.log,destination.txt,simulators.json}`. Includes `simulator.xcresult` and `device-build.xcresult`. Simulator summary exported by `xcresulttool` on the Mac agrees with XCTest: 86 passed, 3 skipped, 0 failed, `Passed`. Raw result bundles are retained, not re-decoded on Linux. Artifact retention is 14 days; it was available during this review. |
-| [Protocol run 43748973351](https://github.com/markdlabrecque/convoke/actions/runs/43748973351/job/132918462174) | Same SHA and date; Factory model/provider tests 7 passed, 0 failed. JSON command reports **0 protocol JSON files**. Job success proves command execution, not protocol schema coverage. |
+| [Linux run 43748973341](https://github.com/markdlabrecque/converse/actions/runs/43748973341), jobs [server](https://github.com/markdlabrecque/converse/actions/runs/43748973341/job/132918462256) and [portable core](https://github.com/markdlabrecque/converse/actions/runs/43748973341/job/132918462273) | November 15, 18:50 UTC start; Ubuntu 24.04 hosted runners, `swift:6.4.2-noble`, Swift 6.4.2, `x86_64-unknown-linux-gnu`. Server build Pass; server XCTest total 51, 1 skip, 0 failures, so 50 passed. Portable total 73, 0 skips/failures. |
+| [Apple run 43748973393](https://github.com/markdlabrecque/converse/actions/runs/43748973393/job/132918462523) | November 15, 18:50 UTC start; macOS 26.7.2 build 25G332, arm64; Xcode 26.6 build 17F113; Apple Swift 6.3.3, target `arm64-apple-macosx26.0`; iPhoneOS and simulator SDK 26.5. Real-Combine package total 96, 2 skips, 0 failures, so 94 passed. Simulator total 89, 3 skips, 0 failures, so 86 passed. Unsigned generic iPhoneOS build Pass. Shared command exits 0. |
+| [Apple artifact 14175428048](https://github.com/markdlabrecque/converse/actions/runs/43748973393/artifacts/14175428048) | Downloaded and inspected `converse-apple.dTWUSG/{driver.log,package.log,simulator.log,simulator-summary.json,device-build.log,destination.txt,simulators.json}`. Includes `simulator.xcresult` and `device-build.xcresult`. Simulator summary exported by `xcresulttool` on the Mac agrees with XCTest: 86 passed, 3 skipped, 0 failed, `Passed`. Raw result bundles are retained, not re-decoded on Linux. Artifact retention is 14 days; it was available during this review. |
+| [Protocol run 43748973351](https://github.com/markdlabrecque/converse/actions/runs/43748973351/job/132918462174) | Same SHA and date; Factory model/provider tests 7 passed, 0 failed. JSON command reports **0 protocol JSON files**. Job success proves command execution, not protocol schema coverage. |
 
-Apple simulator discovery selected iPhone 17, iOS 26.5 build 23F77, arm64, UDID `23C8F95C-765D-46A9-AE82-0BEE2921C8D7`. `destination.txt`, discovery JSON, the invocation, and the result summary agree. Logs show `** TEST SUCCEEDED **` and `** BUILD SUCCEEDED **`, not merely a simulator build-for-testing. The two skipped package cases are actual-engine threshold/short-EOF drain and stop/restart. Simulator skips those same two plus the injected session-interruption adapter case, all explicitly requiring `CONVOKE_TEST_AUDIO_ENGINE=1`. Linux skips `testKokoroSidecarSmoke` because `CONVOKE_TEST_KOKORO_URL` is unset; macOS system voice is excluded on Linux, not counted as a skip or pass.
+Apple simulator discovery selected iPhone 17, iOS 26.5 build 23F77, arm64, UDID `23C8F95C-765D-46A9-AE82-0BEE2921C8D7`. `destination.txt`, discovery JSON, the invocation, and the result summary agree. Logs show `** TEST SUCCEEDED **` and `** BUILD SUCCEEDED **`, not merely a simulator build-for-testing. The two skipped package cases are actual-engine threshold/short-EOF drain and stop/restart. Simulator skips those same two plus the injected session-interruption adapter case, all explicitly requiring `CONVERSE_TEST_AUDIO_ENGINE=1`. Linux skips `testKokoroSidecarSmoke` because `CONVERSE_TEST_KOKORO_URL` is unset; macOS system voice is excluded on Linux, not counted as a skip or pass.
 
 #### Commands actually executed
 
@@ -459,22 +459,22 @@ The Linux jobs ran these commands, not a full Apple package command with a Combi
 ```sh
 swift build --package-path server
 swift test --package-path server
-bash ios/Convoke/scripts/test-portable-core.sh
+bash ios/Converse/scripts/test-portable-core.sh
 ```
 
-Apple CI ran `ios/Convoke/scripts/test-apple.sh` by absolute checkout path from the runner's temporary directory, with `APPLE_TEST_OUTPUT_DIR=/Users/runner/work/_temp/convoke-apple-results`. For this run the script expanded to the following test/build commands. Paths and the discovered destination are recorded here so the evidence can be reproduced without guessing a simulator:
+Apple CI ran `ios/Converse/scripts/test-apple.sh` by absolute checkout path from the runner's temporary directory, with `APPLE_TEST_OUTPUT_DIR=/Users/runner/work/_temp/converse-apple-results`. For this run the script expanded to the following test/build commands. Paths and the discovered destination are recorded here so the evidence can be reproduced without guessing a simulator:
 
 ```sh
-package_dir=/Users/runner/work/convoke/convoke/ios/Convoke
-output_dir=/Users/runner/work/_temp/convoke-apple-results/convoke-apple.dTWUSG
+package_dir=/Users/runner/work/converse/converse/ios/Converse
+output_dir=/Users/runner/work/_temp/converse-apple-results/converse-apple.dTWUSG
 xcrun swift test --package-path "$package_dir" --scratch-path "$output_dir/swift-build"
-xcodebuild -project "$package_dir/Convoke.xcodeproj" -scheme Convoke \
+xcodebuild -project "$package_dir/Converse.xcodeproj" -scheme Converse \
   -destination 'platform=iOS Simulator,id=23C8F95C-765D-46A9-AE82-0BEE2921C8D7' \
   -destination-timeout 120 -parallel-testing-enabled NO \
   -derivedDataPath "$output_dir/simulator-derived-data" \
   -resultBundlePath "$output_dir/simulator.xcresult" CODE_SIGNING_ALLOWED=NO test
 xcrun xcresulttool get test-results summary --path "$output_dir/simulator.xcresult"
-xcodebuild -project "$package_dir/Convoke.xcodeproj" -scheme Convoke \
+xcodebuild -project "$package_dir/Converse.xcodeproj" -scheme Converse \
   -sdk iphoneos -destination 'generic/platform=iOS' \
   -derivedDataPath "$output_dir/device-derived-data" \
   -resultBundlePath "$output_dir/device-build.xcresult" CODE_SIGNING_ALLOWED=NO build
@@ -524,21 +524,21 @@ Record owner-reported checks explicitly as **owner-reported**, with date, tested
    ```sh
    swift build --package-path server
    swift test --package-path server
-   CONVOKE_TEST_SYSTEM_VOICE=1 swift test --package-path server
-   swift test --package-path ios/Convoke
+   CONVERSE_TEST_SYSTEM_VOICE=1 swift test --package-path server
+   swift test --package-path ios/Converse
    xcrun simctl list devices available
-   xcodebuild -project ios/Convoke/Convoke.xcodeproj -scheme Convoke \
+   xcodebuild -project ios/Converse/Converse.xcodeproj -scheme Converse \
      -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
      CODE_SIGNING_ALLOWED=NO build-for-testing
-   xcodebuild -project ios/Convoke/Convoke.xcodeproj -scheme Convoke \
+   xcodebuild -project ios/Converse/Converse.xcodeproj -scheme Converse \
      -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
      CODE_SIGNING_ALLOWED=NO test
-   xcodebuild -project ios/Convoke/Convoke.xcodeproj -scheme Convoke \
+   xcodebuild -project ios/Converse/Converse.xcodeproj -scheme Converse \
      -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
    ```
 
-3. In separate Rex terminals start the pinned localhost CPU sidecar using `server/README.md`, Ollama with the actual installed `llama3.2` model, and Convoke with explicit `CONVOKE_AGENT_BASE_URL=http://localhost:11434/v1`, `CONVOKE_AGENT_MODEL=llama3.2`, `CONVOKE_KOKORO_URL=http://127.0.0.1:8880`, `CONVOKE_KOKORO_VOICE=af_heart`. Repeat the opt-in smoke above and record the digest and binding. Install the updated signed app through Xcode on the physical phone, then connect over the trusted tailnet. Unsigned build alone is not an installed-device test.
-4. Run the physical rows below. For early playback, request a sufficiently long real reply. Use sizes/timings-only diagnostics or non-stopping debugger tracepoints to observe source EOF and playback start; do not inspect or persist text/PCM. Existing smoke diagnostics cover source and wire, not physical output. The normal app/server do not currently emit a paired runtime playback-start/source-EOF timing report. A debug observation setup is still needed. The successful EOF branch of `BodyPuller.next()` in `server/Sources/ConvokeServer/KokoroSpeechSynthesizer.swift` is the source-EOF observation point; a probe must auto-continue without printing request data or delaying the producer. If using separate Mac/phone timers, their raw timestamps cannot be compared. Use a common monotonic observation clock or explicit causal ordering, and describe the method and uncertainty. For example, an owner hearing the first sound while a live non-stopping source-EOF probe still shows synthesis active establishes ordering; record startup delay using that same observer's timer from turn submission. If EOF is too close to distinguish, keep early playback Pending. An AVAudioPlayerNode start callback or network frame alone is not proof of audible output. Do not pause or artificially gate real Kokoro EOF to manufacture an early-playback pass.
+3. In separate Rex terminals start the pinned localhost CPU sidecar using `server/README.md`, Ollama with the actual installed `llama3.2` model, and Converse with explicit `CONVERSE_AGENT_BASE_URL=http://localhost:11434/v1`, `CONVERSE_AGENT_MODEL=llama3.2`, `CONVERSE_KOKORO_URL=http://127.0.0.1:8880`, `CONVERSE_KOKORO_VOICE=af_heart`. Repeat the opt-in smoke above and record the digest and binding. Install the updated signed app through Xcode on the physical phone, then connect over the trusted tailnet. Unsigned build alone is not an installed-device test.
+4. Run the physical rows below. For early playback, request a sufficiently long real reply. Use sizes/timings-only diagnostics or non-stopping debugger tracepoints to observe source EOF and playback start; do not inspect or persist text/PCM. Existing smoke diagnostics cover source and wire, not physical output. The normal app/server do not currently emit a paired runtime playback-start/source-EOF timing report. A debug observation setup is still needed. The successful EOF branch of `BodyPuller.next()` in `server/Sources/ConverseServer/KokoroSpeechSynthesizer.swift` is the source-EOF observation point; a probe must auto-continue without printing request data or delaying the producer. If using separate Mac/phone timers, their raw timestamps cannot be compared. Use a common monotonic observation clock or explicit causal ordering, and describe the method and uncertainty. For example, an owner hearing the first sound while a live non-stopping source-EOF probe still shows synthesis active establishes ordering; record startup delay using that same observer's timer from turn submission. If EOF is too close to distinguish, keep early playback Pending. An AVAudioPlayerNode start callback or network frame alone is not proof of audible output. Do not pause or artificially gate real Kokoro EOF to manufacture an early-playback pass.
 5. Return the environment, per-row Pass/Fail/Pending, startup delay and ordering method in the active acceptance record. Report failures before retrying, including whether audio/capture stopped. Keep transcripts, arbitrary response bodies, audio and screen/audio recordings out of the report. Stop temporary test services and restore the ordinary development configuration, preserving pre-existing services unless explicitly authorized otherwise.
 
 ### Physical checklist and results
@@ -566,8 +566,8 @@ For reproducible delayed-stream logic, the existing deterministic fixtures run w
 ```sh
 swift test --package-path server --filter testHTTPHeadersPiecesAndEOFAreIndependent
 swift test --package-path server --filter testGatedSocketAndSynthesisOrderingAcrossTwoTurns
-swift test --package-path ios/Convoke --filter ResponseLifecycleTests
-swift test --package-path ios/Convoke --filter PCMPlayerQueueRegressionTests
+swift test --package-path ios/Converse --filter ResponseLifecycleTests
+swift test --package-path ios/Converse --filter PCMPlayerQueueRegressionTests
 ```
 
 These are test-only injected fixtures, not a runnable server mode for a physical iPhone. They prove gate/underrun logic, not audible recovery. A physical delayed-stream check needs an explicitly test-only in-memory source gate in the owner's debug session; do not point the production sidecar at an untrusted proxy or present the unit fixture as device evidence. If that setup is unavailable, leave the physical underrun row Pending and request assistance here. No artificial delay may be used as the real-Kokoro early-playback acceptance result.

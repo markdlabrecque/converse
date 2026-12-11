@@ -49,11 +49,11 @@ Run November 14, 2026 on Linux x86_64, Swift 6.4.2, target `x86_64-unknown-linux
 | `swift build --package-path server` | Pass | Exit 0 |
 | `swift test --package-path server` | Pass | Exit 0; 51 tests, 1 skipped, 0 failures. Only opt-in Kokoro smoke skipped. Linux excludes the macOS system-voice test |
 | Same server suite, final repeat | Pass | Exit 0; 51 tests, 1 skipped, 0 failures |
-| `swift test --package-path ios/Convoke` | Blocked | Exit 1, `no such module 'Combine'`. Not an Apple package pass |
-| `bash ios/Convoke/scripts/test-portable-core.sh` | Pass, limited | Exit 0; 73 tests, 0 failures |
+| `swift test --package-path ios/Converse` | Blocked | Exit 1, `no such module 'Combine'`. Not an Apple package pass |
+| `bash ios/Converse/scripts/test-portable-core.sh` | Pass, limited | Exit 0; 73 tests, 0 failures |
 | Same portable command, three further fresh-package runs | Pass, limited | Each exit 0; 73 tests, 0 failures |
-| `swiftc -frontend -parse ios/Convoke/Tests/WebSocketTransportTests.swift ios/Convoke/Tests/PCMPlayerTests.swift` | Pass, syntax only | Exit 0. No Apple framework type-checking/linking or execution |
-| `bash -n ios/Convoke/scripts/test-portable-core.sh` | Pass | Exit 0; script also ran end to end above |
+| `swiftc -frontend -parse ios/Converse/Tests/WebSocketTransportTests.swift ios/Converse/Tests/PCMPlayerTests.swift` | Pass, syntax only | Exit 0. No Apple framework type-checking/linking or execution |
+| `bash -n ios/Converse/scripts/test-portable-core.sh` | Pass | Exit 0; script also ran end to end above |
 | `git diff --check` | Pass | Exit 0 |
 | `xcrun simctl list devices available` | Unavailable | Exit 127; no xcrun. `command -v xcodebuild` also found no executable |
 | Simulator build-for-testing/test and unsigned generic iPhoneOS build from docs/development.md | Pending | No Xcode, Apple SDKs or installed simulator here; no destination invented |
@@ -63,20 +63,20 @@ Run November 14, 2026 on Linux x86_64, Swift 6.4.2, target `x86_64-unknown-linux
 
 Prior #28 reported 46 server tests with one smoke skip and 67 limited portable core tests. These are context only, not reused evidence for this branch. This change adds five server test cases, six portable core cases, and two macOS-only transport cases. No old tests were silently retired. Existing server test warnings about an unchanged local `var` and async NSLock use remain; they are not new test failures.
 
-Local full logs are `/tmp/convoke-29-server-build.log`, `/tmp/convoke-29-server-tests.log`, `/tmp/convoke-29-server-repeat.log`, `/tmp/convoke-29-ios-tests.log`, `/tmp/convoke-29-portable-tests.log`, `/tmp/convoke-29-portable-repeat-{1,2,3}.log`, `/tmp/convoke-29-apple-parse.log` and `/tmp/convoke-29-xcrun.log`. They are not committed.
+Local full logs are `/tmp/converse-29-server-build.log`, `/tmp/converse-29-server-tests.log`, `/tmp/converse-29-server-repeat.log`, `/tmp/converse-29-ios-tests.log`, `/tmp/converse-29-portable-tests.log`, `/tmp/converse-29-portable-repeat-{1,2,3}.log`, `/tmp/converse-29-apple-parse.log` and `/tmp/converse-29-xcrun.log`. They are not committed.
 
 ## Reproduction and handoff
 
 The checked-in portable script copies unchanged Core sources and selected test files into a temporary Swift package, supplies a clearly test-only Combine stand-in, runs the tests and removes the temporary package. It does not exercise Combine publishing, AVFoundation, speech capture or the real WebSocket adapter. Use it on Linux for limited regression feedback, never instead of the full Apple package:
 
 ```sh
-bash ios/Convoke/scripts/test-portable-core.sh
+bash ios/Converse/scripts/test-portable-core.sh
 ```
 
 On macOS, run the full package and Xcode checks from `docs/development.md`, selecting an actually installed simulator. Start a local sidecar only when intentionally running the opt-in smoke:
 
 ```sh
-CONVOKE_TEST_KOKORO_URL=http://127.0.0.1:8880 \
+CONVERSE_TEST_KOKORO_URL=http://127.0.0.1:8880 \
   swift test --package-path server --filter testKokoroSidecarSmoke
 ```
 

@@ -54,4 +54,4 @@ jobs:
           swift --version
       - name: Test limited core with test-only Combine stand-in
         # Not real Combine, Apple adapters, simulator or physical audio tests.
-        run: bash ios/Convoke/scripts/test-portable-core.sh
+        run: bash ios/Converse/scripts/test-portable-core.sh

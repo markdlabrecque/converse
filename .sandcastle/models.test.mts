@@ -34,9 +34,9 @@ test("personal reference config: labels, verifier and analysis models, provider"
   assert.match(disallowedModels(PERSONAL_AGENT.modelLabels, ["openai/gpt-6.1-sol", PERSONAL_GRAPH.model]) ?? "", /gpt-6\.1-sol/, "a stray fixed model is rejected");
 });
 
-test("Convoke uses GitHub sub-issues and automatic squash merge", () => {
+test("Converse uses GitHub sub-issues and automatic squash merge", () => {
   assert.equal(TRACKER.kind, "github");
-  assert.equal(TRACKER.project, "markdlabrecque/convoke");
+  assert.equal(TRACKER.project, "markdlabrecque/converse");
   assert.equal(SUBTASKS.enabled, true);
   assert.equal(MERGE.auto, true);
   assert.equal(MERGE.method, "squash");

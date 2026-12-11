@@ -29,7 +29,7 @@ import * as tracker from "./tracker.mts";
 // Tracker, agent, merge policy, milestone and labels live in config.mts. (Also adapt sandbox/bootstrap-site.sh, the
 // Environment section of prompt.md, and the fixture advice in prompt.verify.md. See ADAPTING.md.)
 const CONFIG = {
-  image: "sandcastle-convoke-server",
+  image: "sandcastle-converse-server",
   ciWaitMinutes: 30, // give up waiting for CI after this long
   // No CI seen in this time: GitLab opens the MR anyway; with MERGE.auto the PR is not merged.
   noPipelineMinutes: 2,
