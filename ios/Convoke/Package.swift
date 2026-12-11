@@ -9,7 +9,7 @@ let package = Package(
         .target(name: "ConvokeCore", path: "Core"),
         .testTarget(
             name: "ConvokeCoreTests", dependencies: ["ConvokeCore"], path: ".",
-            exclude: ["Core", "App/ContentView.swift",
+            exclude: ["Core", "App/CallKitCall.swift", "App/ContentView.swift",
                       "App/ConvokeApp.swift", "App/StartConversationIntent.swift",
                       "App/Info.plist", "Convoke.xcodeproj",
                       "README.md", "project.yml", "scripts"],

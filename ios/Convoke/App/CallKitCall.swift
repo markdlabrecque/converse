@@ -1,0 +1,187 @@
+import AVFoundation
+import CallKit
+import ConvokeCore
+import UIKit
+
+/// Carries a conversation as one outgoing CallKit call named "Convoke". The call owns the
+/// audio session: CallKit activates it once the call starts and deactivates it when the
+/// call ends, so capture and playback continue in the background and on the lock screen.
+/// Calls are kept out of Recents and cannot be held, grouped, or sent DTMF.
+@MainActor
+final class CallKitCall: NSObject, ConversationCall, CXProviderDelegate {
+    var onEnded: ((UUID, Bool) -> Void)?
+    var onMuteChanged: ((UUID, Bool) -> Void)?
+
+    /// How long iOS has to activate the call's audio session after the call starts.
+    static let activationTimeoutSeconds: UInt64 = 10
+
+    private let provider: CXProvider
+    private let controller = CXCallController()
+    private var currentID: UUID?
+    private var audioActive = false
+    private var activation: CheckedContinuation<Void, Error>?
+    private var activationDeadline: Task<Void, Never>?
+
+    private enum CallError: Error { case notActivated, ended }
+
+    override init() {
+        let configuration = CXProviderConfiguration()
+        configuration.includesCallsInRecents = false
+        configuration.supportsVideo = false
+        configuration.maximumCallGroups = 1
+        configuration.maximumCallsPerCallGroup = 1
+        configuration.supportedHandleTypes = [.generic]
+        provider = CXProvider(configuration: configuration)
+        super.init()
+        // A nil queue delivers delegate callbacks on the main queue.
+        provider.setDelegate(self, queue: nil)
+    }
+
+    func start(id: UUID) async throws {
+        failPendingStart()
+        currentID = id
+        audioActive = false
+        let action = CXStartCallAction(call: id, handle: CXHandle(type: .generic, value: "Convoke"))
+        action.isVideo = false
+        do {
+            try await controller.request(CXTransaction(action: action))
+        } catch {
+            // iOS refused the call (another call, restrictions). There is no call to end.
+            if currentID == id { currentID = nil }
+            throw error
+        }
+        guard currentID == id else { throw CallError.ended }
+        if audioActive { return }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            activation = continuation
+            let limit = Self.activationTimeoutSeconds
+            activationDeadline = Task { @MainActor [weak self] in
+                do { try await Task.sleep(nanoseconds: limit * 1_000_000_000) }
+                catch { return }
+                guard let self, self.currentID == id, self.activation != nil else { return }
+                // Never started: end it as failed and report the failure to the caller.
+                self.resumeActivation(.failure(CallError.notActivated))
+                self.end(id: id, failed: true)
+            }
+        }
+    }
+
+    func end(id: UUID, failed: Bool) {
+        guard currentID == id else { return }
+        // Clearing first makes the end action's callback a stale one.
+        currentID = nil
+        audioActive = false
+        failPendingStart()
+        if failed {
+            provider.reportCall(with: id, endedAt: nil, reason: .failed)
+            return
+        }
+        Task { @MainActor [controller, provider] in
+            do {
+                try await controller.request(CXTransaction(action: CXEndCallAction(call: id)))
+            } catch {
+                // If iOS will not run the transaction, still make sure the call is gone.
+                provider.reportCall(with: id, endedAt: nil, reason: .failed)
+            }
+        }
+    }
+
+    private func failPendingStart() {
+        resumeActivation(.failure(CallError.ended))
+    }
+
+    private func resumeActivation(_ result: Result<Void, Error>) {
+        activationDeadline?.cancel()
+        activationDeadline = nil
+        let pending = activation
+        activation = nil
+        pending?.resume(with: result)
+    }
+
+    /// iOS ended the current call: the user, another call, or the system.
+    private func endedBySystem(_ id: UUID) {
+        guard currentID == id else { return }
+        currentID = nil
+        audioActive = false
+        failPendingStart()
+        onEnded?(id, UIApplication.shared.applicationState == .background)
+    }
+
+    private func configureAudioSession() throws {
+        try AVAudioSession.sharedInstance().setCategory(
+            .playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP]
+        )
+    }
+
+    private func callStarted(_ id: UUID) {
+        let update = CXCallUpdate()
+        update.remoteHandle = CXHandle(type: .generic, value: "Convoke")
+        update.localizedCallerName = "Convoke"
+        update.hasVideo = false
+        update.supportsHolding = false
+        update.supportsGrouping = false
+        update.supportsUngrouping = false
+        update.supportsDTMF = false
+        provider.reportCall(with: id, updated: update)
+        provider.reportOutgoingCall(with: id, startedConnectingAt: nil)
+        provider.reportOutgoingCall(with: id, connectedAt: nil)
+    }
+
+    private func audioActivated() {
+        guard currentID != nil else { return }
+        audioActive = true
+        resumeActivation(.success(()))
+    }
+
+    // MARK: CXProviderDelegate. The delegate queue is main, so these run on the main actor.
+
+    nonisolated func providerDidReset(_ provider: CXProvider) {
+        MainActor.assumeIsolated {
+            guard let id = currentID else { return }
+            endedBySystem(id)
+        }
+    }
+
+    nonisolated func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
+        MainActor.assumeIsolated {
+            guard currentID == action.callUUID else {
+                action.fail()
+                return
+            }
+            do {
+                try configureAudioSession()
+            } catch {
+                action.fail()
+                return
+            }
+            action.fulfill()
+            callStarted(action.callUUID)
+        }
+    }
+
+    nonisolated func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+        MainActor.assumeIsolated {
+            action.fulfill()
+            endedBySystem(action.callUUID)
+        }
+    }
+
+    nonisolated func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
+        MainActor.assumeIsolated {
+            action.fulfill()
+            onMuteChanged?(action.callUUID, action.isMuted)
+        }
+    }
+
+    nonisolated func provider(_ provider: CXProvider, perform action: CXSetHeldCallAction) {
+        action.fail()
+    }
+
+    nonisolated func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
+        MainActor.assumeIsolated { audioActivated() }
+    }
+
+    nonisolated func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+        MainActor.assumeIsolated { audioActive = false }
+    }
+}

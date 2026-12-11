@@ -44,7 +44,8 @@ Connect successfully
   Session exists, no conversation active, microphone off
 
 Start conversation
-  Conversation active
+  Call requested; if iOS refuses it, nothing starts and the session is unchanged
+  Conversation active once iOS has started the call
     listen for an utterance
     finalize its transcript
     submit accepted text
@@ -57,10 +58,26 @@ End conversation
   otherwise: stop listening/playback, retain session
 
 Disconnect
-  end conversation and discard session context
+  end conversation and call, discard session context
+
+Call ended by iOS (End control, headset, another call)
+  in the foreground: as End conversation
+  in the background: as Disconnect
 ```
 
 The server does not receive Start conversation or End conversation events. It cannot identify or count the separate conversations within a session. The app tracks whether a conversation is active; the server retains history for the connection.
+
+## A conversation is carried by a call
+
+On the iPhone, each conversation runs inside one system call (CallKit), from Start conversation until the conversation ends. The call is how iOS lets the conversation continue in the background and on the lock screen, and it gives the user system controls without opening Convoke. Backgrounding the app no longer ends a conversation; it only closes a session that has no call.
+
+- Starting a conversation requests the call first. Capture begins only after iOS has started it and activated its audio. A refused or late call starts no conversation and leaves the session as it was.
+- Every way a conversation ends also ends its call, exactly once. Failures of the connection, capture or playback end it as failed.
+- The call can also end the conversation: the user's End control, a headset button, or another call replacing it. If Convoke is in the background then, the session ends too.
+- Mute is a call state, not an end. Muting discards an utterance in progress so nothing is submitted, and keeps listening off until unmuted. A reply already under way still plays; the turn it belongs to is not affected.
+- The call owns the device audio session for its whole lifetime, so listening and playback do not hand the session back between turns.
+
+The server is unaware of the call, just as it is unaware of conversations.
 
 ## From utterance to turn
 
@@ -106,6 +123,9 @@ These are model expectations and code-derived behavior, not a new record of exec
 
 | Scenario | Interpretation |
 | --- | --- |
+| The user ends the call from the lock screen while listening | The conversation ends; Convoke was in the background, so the session ends too |
+| The user mutes while speaking, then unmutes | The utterance in progress is discarded and nothing is submitted; listening resumes in the same conversation after unmuting |
+| The user switches apps during a conversation | The conversation and its call continue; turns keep running in the background |
 | The user connects and waits without starting | A session exists, but there is no active conversation and no microphone capture |
 | The user completes three exchanges without touching the phone | One conversation contains three turns in the same session; listening resumes after each complete reply |
 | The user stops while listening, then starts again | The first conversation ends and another begins in the same session; available history is retained |
@@ -132,6 +152,7 @@ Existing names do not all match this model. Use this table when reading the code
 | Current reply and completion | `SessionController.Reply`, `networkFinished`, `playerDrained` | These flags describe separate completion conditions, not different replies |
 | Reply speech | Server [`SpeechSynthesizer`](../server/Sources/ConvokeServer/SpeechSynthesizer.swift), [`KokoroSpeechSynthesizer`](../server/Sources/ConvokeServer/KokoroSpeechSynthesizer.swift), [`MacSpeechSynthesizer`](../server/Sources/ConvokeServer/MacSpeechSynthesizer.swift) | Synthesizer is a technical role; voice names the speaking identity |
 | Reply playback | iPhone [`PCMPlayer`](../ios/Convoke/App/PCMPlayer.swift), [`PCMPlaybackQueue`](../ios/Convoke/Core/PCMPlaybackQueue.swift), [`PCMPlaybackLifetime`](../ios/Convoke/Core/PCMPlaybackQueue.swift) | Scheduling and draining audio are not independent proof of audible output |
+| Call carrying a conversation | [`ConversationCall`](../ios/Convoke/Core/SessionController.swift), [`CallKitCall`](../ios/Convoke/App/CallKitCall.swift), `SessionController.isCallActive`, `isMuted` | The call is a system integration, not a domain entity; it has the same lifetime as the conversation |
 | Visible Listening state | `SessionController.State.recording` | Recording here means live capture for recognition, not a persisted audio recording |
 
 ## Model versus verification
