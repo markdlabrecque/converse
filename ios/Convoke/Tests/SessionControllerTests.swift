@@ -1051,6 +1051,17 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertTrue(transport.sent.isEmpty)
     }
 
+    func testMuteWhileCallStartsKeepsMicrophoneClosed() async {
+        makeSession()
+        await connect()
+        call.onStart = { [unowned self] in self.call.setMuted(true) }
+        await session.startConversation()
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertTrue(session.isMuted)
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(speech.starts, 0)
+    }
+
     func testMuteWhilePreparingDiscardsLateStart() async throws {
         makeSession()
         await connect()
