@@ -10,7 +10,7 @@ It owns exactly one thing: the spoken turn between a user and an agent.
 
 ### Hands-free first
 
-Once a conversation starts, nothing in it requires touching or looking at the phone until the user ends it, with the call's End control, a CarPlay control or a headset button.
+Once a conversation starts, nothing in it requires touching or looking at the phone until the user ends it, with the call's End control, a CarPlay control or a headset button. The call's Mute control closes the microphone without ending the conversation: an utterance in progress is discarded, a reply still plays, and listening resumes only when the user unmutes.
 The user can speak over a reply, which stops playback and begins the next utterance.
 A conversation continues when the phone locks or the app leaves the foreground, and it is presented as a call so the live microphone is always visible, and a CarPlay screen driven by the same iPhone app is welcome.
 The phone's built-in voice speaks fixed phrases for failures, reconnecting and long waits, and two kinds of agent-supplied text, spoken as received and capped at 80 characters: a short status, and the description of an action approved by an assumed yes.
@@ -47,7 +47,7 @@ The owner deletes that history with an explicit command on the server, never by 
 Logs carry sizes, counts and status codes, never words or audio.
 Where the text goes behind the endpoint is the owner's choice, and when the endpoint is neither loopback nor a private address the server says at startup that text will leave the machine, blocking nothing and with no setting to silence it.
 The server binds loopback by default, and wider reach is an explicit choice by the person running it.
-The microphone is open inside a conversation the user started, or it is closed: there is no paused state that listens for a wake phrase, and connecting, launching the app or a failed reconnect never starts listening.
+The microphone is open inside a conversation the user started, or it is closed: a muted conversation keeps the microphone closed until the user unmutes, and there is no paused state that listens for a wake phrase, and connecting, launching the app or a failed reconnect never starts listening.
 
 ### Every wait and every buffer has a limit
 
