@@ -29,6 +29,8 @@
 	<string>Convoke connects to your development server on your Mac.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Convoke records speech to send your recognized words to your configured server.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

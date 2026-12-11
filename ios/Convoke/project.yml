@@ -15,9 +15,10 @@ targets:
   Convoke:
     type: application
     platform: iOS
-    sources: [App]
+    sources: [App, Shared]
     dependencies:
       - package: ConvokeCore
+      - target: ConvokeWidgets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.convoke.app
@@ -33,6 +34,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        NSSupportsLiveActivities: true
         # Capture and playback continue in the background while a call is active.
         # CallKit refuses every call transaction as unentitled
         # (CXErrorCodeRequestTransactionError 1) unless the app declares voip.
@@ -44,6 +46,25 @@ targets:
           # Do not add NSAllowsLocalNetworking alongside this key: its presence
           # causes iOS 10+ to ignore NSAllowsArbitraryLoads.
           NSAllowsArbitraryLoads: true
+  ConvokeWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widgets, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.convoke.app.widgets
+        DEVELOPMENT_TEAM: QS946Z5WWB
+        TARGETED_DEVICE_FAMILY: "1"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Convoke
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   ConvokeTests:
     type: bundle.unit-test
     platform: iOS

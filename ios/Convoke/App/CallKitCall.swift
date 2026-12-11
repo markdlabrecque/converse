@@ -1,3 +1,4 @@
+import ActivityKit
 import AVFoundation
 import CallKit
 import ConvokeCore
@@ -21,6 +22,8 @@ final class CallKitCall: NSObject, ConversationCall, CXProviderDelegate {
     private var audioActive = false
     private var activation: CheckedContinuation<Void, Error>?
     private var activationDeadline: Task<Void, Never>?
+    /// Lock-screen and Dynamic Island controls for the current call.
+    private var activity: Activity<ConvokeCallAttributes>?
 
     /// Logged by domain and code, so a timeout is told apart from a CallKit refusal.
     private enum CallError: Int, CustomNSError {
@@ -77,6 +80,7 @@ final class CallKitCall: NSObject, ConversationCall, CXProviderDelegate {
         currentID = nil
         audioActive = false
         failPendingStart()
+        endActivity()
         if failed {
             provider.reportCall(with: id, endedAt: nil, reason: .failed)
             return
@@ -109,6 +113,7 @@ final class CallKitCall: NSObject, ConversationCall, CXProviderDelegate {
         currentID = nil
         audioActive = false
         failPendingStart()
+        endActivity()
         onEnded?(id, UIApplication.shared.applicationState == .background)
     }
 
@@ -130,6 +135,67 @@ final class CallKitCall: NSObject, ConversationCall, CXProviderDelegate {
         provider.reportCall(with: id, updated: update)
         provider.reportOutgoingCall(with: id, startedConnectingAt: nil)
         provider.reportOutgoingCall(with: id, connectedAt: nil)
+        startActivity()
+    }
+
+    // MARK: Live Activity
+
+    private func startActivity() {
+        endActivity()
+        do {
+            activity = try Activity.request(
+                attributes: ConvokeCallAttributes(startedAt: .now),
+                content: .init(state: .init(isMuted: false), staleDate: nil),
+                pushType: nil
+            )
+            CallControls.log.notice("Live Activity started")
+        } catch {
+            // The call never depends on the Live Activity.
+            CallControls.log.error("Live Activity not started: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    private func endActivity() {
+        guard let current = activity else { return }
+        activity = nil
+        Task { await current.end(nil, dismissalPolicy: .immediate) }
+    }
+
+    /// Ends any Live Activity left behind by a previous launch (a crash, or iOS killing Convoke).
+    static func endStaleActivities() {
+        for stale in Activity<ConvokeCallAttributes>.activities {
+            Task { await stale.end(nil, dismissalPolicy: .immediate) }
+        }
+    }
+
+    /// The Live Activity's End button. Runs CallKit's end action, so the conversation ends exactly
+    /// as if iOS had ended the call.
+    func requestEnd() {
+        guard let id = currentID else {
+            CallControls.log.notice("End requested with no call")
+            return
+        }
+        Task { @MainActor [controller] in
+            do {
+                try await controller.request(CXTransaction(action: CXEndCallAction(call: id)))
+            } catch {
+                CallControls.log.error("End transaction refused: \(String(describing: error), privacy: .public)")
+                self.provider.reportCall(with: id, endedAt: nil, reason: .failed)
+                self.endedBySystem(id)
+            }
+        }
+    }
+
+    /// The Live Activity's Mute button. Runs CallKit's mute action, so iOS and Convoke agree.
+    func requestMute(_ muted: Bool) {
+        guard let id = currentID else { return }
+        Task { @MainActor [controller] in
+            do {
+                try await controller.request(CXTransaction(action: CXSetMutedCallAction(call: id, muted: muted)))
+            } catch {
+                CallControls.log.error("Mute transaction refused: \(String(describing: error), privacy: .public)")
+            }
+        }
     }
 
     private func audioActivated() {
@@ -175,6 +241,10 @@ final class CallKitCall: NSObject, ConversationCall, CXProviderDelegate {
         MainActor.assumeIsolated {
             action.fulfill()
             onMuteChanged?(action.callUUID, action.isMuted)
+            if let activity {
+                let state = ConvokeCallAttributes.ContentState(isMuted: action.isMuted)
+                Task { await activity.update(.init(state: state, staleDate: nil)) }
+            }
         }
     }
 
