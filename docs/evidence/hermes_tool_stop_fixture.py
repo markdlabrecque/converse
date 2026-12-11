@@ -113,7 +113,7 @@ class ProcessEvidence(unittest.TestCase):
         def expect(marker):
             self.assertEqual(messages.get(timeout=SAFETY), marker)
 
-        with TemporaryDirectory(prefix="convoke80-") as home:
+        with TemporaryDirectory(prefix="converse80-") as home:
             try:
                 extra = Thread(target=independent_work)
                 extra.start()

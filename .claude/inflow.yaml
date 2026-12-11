@@ -25,7 +25,7 @@ branch_prefix: inflow
 # Shell commands run in the bead's worktree. Every gate must pass before a bead merges.
 gates:
   # Swift is not installed on every agent host; the server suite runs in CI and via scripts/check-*.sh.
-  test: 'for f in scripts/*.sh ios/Convoke/scripts/*.sh; do bash -n "$f" || exit 1; done'
+  test: 'for f in scripts/*.sh ios/*/scripts/*.sh; do bash -n "$f" || exit 1; done'
 
 start: implement
 

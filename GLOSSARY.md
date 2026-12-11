@@ -1,6 +1,6 @@
-# Convoke
+# Converse
 
-Convoke is a hands-free spoken interface to an agent. This glossary defines the language shared by the iPhone app and the server; [the domain model](docs/domain-model.md) describes their relationships and current behavior.
+Converse is a hands-free spoken interface to an agent. This glossary defines the language shared by the iPhone app and the server; [the domain model](docs/domain-model.md) describes their relationships and current behavior.
 
 ## Language
 

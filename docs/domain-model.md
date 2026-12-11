@@ -1,6 +1,6 @@
-# Convoke domain model
+# Converse domain model
 
-Convoke lets a user speak to an agent and hear its replies without submitting each utterance manually. The iPhone handles listening and playback; the server obtains agent replies and synthesizes their speech.
+Converse lets a user speak to an agent and hear its replies without submitting each utterance manually. The iPhone handles listening and playback; the server obtains agent replies and synthesizes their speech.
 
 Use [GLOSSARY.md](../GLOSSARY.md) for definitions. This document describes relationships, lifecycle rules and their mapping to the current code. It is not a test-results record or a claim that physical playback acceptance has passed.
 
@@ -69,11 +69,11 @@ The server does not receive Start conversation or End conversation events. It ca
 
 ## A conversation is carried by a call
 
-On the iPhone, each conversation runs inside one system call (CallKit), from Start conversation until the conversation ends. The call is how iOS lets the conversation continue in the background and on the lock screen, and it gives the user system controls without opening Convoke. Backgrounding the app no longer ends a conversation; it only closes a session that has no call.
+On the iPhone, each conversation runs inside one system call (CallKit), from Start conversation until the conversation ends. The call is how iOS lets the conversation continue in the background and on the lock screen, and it gives the user system controls without opening Converse. Backgrounding the app no longer ends a conversation; it only closes a session that has no call.
 
 - Starting a conversation requests the call first. Capture begins only after iOS has started it and activated its audio. A refused or late call starts no conversation and leaves the session as it was.
 - Every way a conversation ends also ends its call, exactly once. Failures of the connection, capture or playback end it as failed.
-- The call can also end the conversation: the user's End control, a headset button, or another call replacing it. If Convoke is in the background then, the session ends too.
+- The call can also end the conversation: the user's End control, a headset button, or another call replacing it. If Converse is in the background then, the session ends too.
 - Mute is a call state, not an end. Muting discards an utterance in progress so nothing is submitted, and keeps listening off until unmuted. A reply already under way still plays; the turn it belongs to is not affected.
 - The call owns the device audio session for its whole lifetime, so listening and playback do not hand the session back between turns.
 
@@ -81,11 +81,11 @@ The server is unaware of the call, just as it is unaware of conversations.
 
 ## From utterance to turn
 
-While listening, recognition produces provisional text and committed segments. Convoke ends audio input and waits for the finalized transcript before submitting a contribution. Provisional text is not a substitute if finalization fails.
+While listening, recognition produces provisional text and committed segments. Converse ends audio input and waits for the finalized transcript before submitting a contribution. Provisional text is not a substitute if finalization fails.
 
-A silent capture attempt or an empty finalized transcript produces no submitted turn. An oversized utterance is rejected locally rather than sent as a partial contribution. Capture timing, size limits and error messages are specified in [the iPhone guide](../ios/Convoke/README.md), not in the glossary.
+A silent capture attempt or an empty finalized transcript produces no submitted turn. An oversized utterance is rejected locally rather than sent as a partial contribution. Capture timing, size limits and error messages are specified in [the iPhone guide](../ios/Converse/README.md), not in the glossary.
 
-After a valid utterance is submitted, Convoke keeps the microphone off while waiting for the reply. Once the reply starts playing, listening starts again with echo cancellation. The first recognized words stop playback and become the next utterance (barge-in). The protocol cannot cancel a turn, so the rest of an interrupted reply is received and discarded, and the new utterance is sent only after the server finishes it. If the reply finishes playing with no barge-in, the listening already running becomes the next turn. Speaking while Waiting does nothing.
+After a valid utterance is submitted, Converse keeps the microphone off while waiting for the reply. Once the reply starts playing, listening starts again with echo cancellation. The first recognized words stop playback and become the next utterance (barge-in). The protocol cannot cancel a turn, so the rest of an interrupted reply is received and discarded, and the new utterance is sent only after the server finishes it. If the reply finishes playing with no barge-in, the listening already running becomes the next turn. Speaking while Waiting does nothing.
 
 A turn can finish successfully, fail or be stopped. Stopping playback is not successful completion of that turn, even if the entire reply has already arrived.
 
@@ -113,7 +113,7 @@ The server adds the user's accepted text to history before asking the agent for 
 
 Consequently, a reply stopped after delivery can remain in history even though the user did not hear all of it. Another conversation in the same session can use that reply as context. There is no heard/unheard flag or completed-turn ledger in the current model.
 
-History is bounded and held in memory. The server retains at most 40 user/agent messages and removes older whole pairs as new contributions arrive. It does not retain every contribution indefinitely. Disconnecting discards that history, and neither audio nor a durable conversation transcript is stored by Convoke.
+History is bounded and held in memory. The server retains at most 40 user/agent messages and removes older whole pairs as new contributions arrive. It does not retain every contribution indefinitely. Disconnecting discards that history, and neither audio nor a durable conversation transcript is stored by Converse.
 
 The agent, recognizer and voice have different roles. The recognizer supplies the user's text; the agent generates an answer using available context; the voice renders that answer as speech. A speech-synthesis failure is not permission to change voices automatically. Current configuration details belong in [the server guide](../server/README.md).
 
@@ -123,8 +123,8 @@ These are model expectations and code-derived behavior, not a new record of exec
 
 | Scenario | Interpretation |
 | --- | --- |
-| The user ends the call from the lock screen Live Activity while listening | The conversation ends; Convoke was in the background, so the session ends too |
-| The user ends the call with the headset button while the phone is locked and listening | The conversation ends; Convoke was in the background, so the session ends too |
+| The user ends the call from the lock screen Live Activity while listening | The conversation ends; Converse was in the background, so the session ends too |
+| The user ends the call with the headset button while the phone is locked and listening | The conversation ends; Converse was in the background, so the session ends too |
 | The user mutes while speaking, then unmutes | The utterance in progress is discarded and nothing is submitted; listening resumes in the same conversation after unmuting |
 | The user switches apps during a conversation | The conversation and its call continue; turns keep running in the background |
 | The user connects and waits without starting | A session exists, but there is no active conversation and no microphone capture |
@@ -147,19 +147,19 @@ Existing names do not all match this model. Use this table when reading the code
 
 | Domain concept or boundary | Current implementation | Naming caveat |
 | --- | --- | --- |
-| Session and history | Server [`Conversation`](../server/Sources/ConvokeServer/Conversation.swift), one instance per connection | Despite its name, this class covers the session, not one Start-to-End conversation |
-| Active conversation | iPhone [`SessionController`](../ios/Convoke/Core/SessionController.swift), `isConversationActive`, `startConversation`, `endConversation` | The controller manages both session and conversation lifetimes |
-| User utterance and transcript | [`SpeechCapture`](../ios/Convoke/Core/SessionController.swift), [`AppleSpeechCapture`](../ios/Convoke/App/AppleSpeechCapture.swift) | Capture comments sometimes call the user's contribution a turn; prefer utterance in new documentation |
-| Agent and reply text | Server [`Agent`](../server/Sources/ConvokeServer/Agent.swift), `reply(to:)`, `ChatMessage` | Agent is the answering participant, not the synthesizer or voice |
-| Reply delivery validation | [`ResponseAccumulator`](../ios/Convoke/Core/ResponseAccumulator.swift) | Response is a protocol/implementation name; it does not define another domain entity |
+| Session and history | Server [`Conversation`](../server/Sources/ConverseServer/Conversation.swift), one instance per connection | Despite its name, this class covers the session, not one Start-to-End conversation |
+| Active conversation | iPhone [`SessionController`](../ios/Converse/Core/SessionController.swift), `isConversationActive`, `startConversation`, `endConversation` | The controller manages both session and conversation lifetimes |
+| User utterance and transcript | [`SpeechCapture`](../ios/Converse/Core/SessionController.swift), [`AppleSpeechCapture`](../ios/Converse/App/AppleSpeechCapture.swift) | Capture comments sometimes call the user's contribution a turn; prefer utterance in new documentation |
+| Agent and reply text | Server [`Agent`](../server/Sources/ConverseServer/Agent.swift), `reply(to:)`, `ChatMessage` | Agent is the answering participant, not the synthesizer or voice |
+| Reply delivery validation | [`ResponseAccumulator`](../ios/Converse/Core/ResponseAccumulator.swift) | Response is a protocol/implementation name; it does not define another domain entity |
 | Current reply and completion | `SessionController.Reply`, `networkFinished`, `playerDrained` | These flags describe separate completion conditions, not different replies |
-| Reply speech | Server [`SpeechSynthesizer`](../server/Sources/ConvokeServer/SpeechSynthesizer.swift), [`KokoroSpeechSynthesizer`](../server/Sources/ConvokeServer/KokoroSpeechSynthesizer.swift), [`MacSpeechSynthesizer`](../server/Sources/ConvokeServer/MacSpeechSynthesizer.swift) | Synthesizer is a technical role; voice names the speaking identity |
-| Reply playback | iPhone [`PCMPlayer`](../ios/Convoke/App/PCMPlayer.swift), [`PCMPlaybackQueue`](../ios/Convoke/Core/PCMPlaybackQueue.swift), [`PCMPlaybackLifetime`](../ios/Convoke/Core/PCMPlaybackQueue.swift) | Scheduling and draining audio are not independent proof of audible output |
-| Call carrying a conversation | [`ConversationCall`](../ios/Convoke/Core/SessionController.swift), [`CallKitCall`](../ios/Convoke/App/CallKitCall.swift), `SessionController.isCallActive`, `isMuted` | The call is a system integration, not a domain entity; it has the same lifetime as the conversation |
+| Reply speech | Server [`SpeechSynthesizer`](../server/Sources/ConverseServer/SpeechSynthesizer.swift), [`KokoroSpeechSynthesizer`](../server/Sources/ConverseServer/KokoroSpeechSynthesizer.swift), [`MacSpeechSynthesizer`](../server/Sources/ConverseServer/MacSpeechSynthesizer.swift) | Synthesizer is a technical role; voice names the speaking identity |
+| Reply playback | iPhone [`PCMPlayer`](../ios/Converse/App/PCMPlayer.swift), [`PCMPlaybackQueue`](../ios/Converse/Core/PCMPlaybackQueue.swift), [`PCMPlaybackLifetime`](../ios/Converse/Core/PCMPlaybackQueue.swift) | Scheduling and draining audio are not independent proof of audible output |
+| Call carrying a conversation | [`ConversationCall`](../ios/Converse/Core/SessionController.swift), [`CallKitCall`](../ios/Converse/App/CallKitCall.swift), `SessionController.isCallActive`, `isMuted` | The call is a system integration, not a domain entity; it has the same lifetime as the conversation |
 | Visible Listening state | `SessionController.State.recording` | Recording here means live capture for recognition, not a persisted audio recording |
 
 ## Model versus verification
 
-Definitions and lifecycle expectations are not proof that every adapter obeys them. In particular, the Mac verification in [PR #36](https://github.com/markdlabrecque/convoke/pull/36) records failed upstream-cancellation assertions and failed opt-in simulator audio initialization. Physical early playback and the remaining device checks are not established by this domain model.
+Definitions and lifecycle expectations are not proof that every adapter obeys them. In particular, the Mac verification in [PR #36](https://github.com/markdlabrecque/converse/pull/36) records failed upstream-cancellation assertions and failed opt-in simulator audio initialization. Physical early playback and the remaining device checks are not established by this domain model.
 
 Use [development and verification records](development.md) and the individual Slice 4 verification documents for executed results. Do not turn a desired invariant in this document into a Pass entry without running the appropriate check.

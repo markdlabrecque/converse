@@ -6,4 +6,4 @@ command -v xcodebuild >/dev/null || { printf 'error: Install and select full Xco
 xcodebuild -version
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 "$script_dir/check-server.sh"
-bash "$script_dir/../ios/Convoke/scripts/test-apple.sh"
+bash "$script_dir/../ios/Converse/scripts/test-apple.sh"

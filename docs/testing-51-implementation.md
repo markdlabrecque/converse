@@ -30,7 +30,7 @@ The cheaper owners are present and passing in the retained verification evidence
 ## Exact assertion ownership
 
 All methods below are in
-`server/Tests/ConvokeServerTests/ConversationTests.swift`.
+`server/Tests/ConverseServerTests/ConversationTests.swift`.
 The cap is 8,388,608 bytes; the maximum audio chunk is 16,384 bytes.
 
 | Decision / retired row or assertion | Surviving named owner and assertion |
@@ -75,7 +75,7 @@ These are previous-run observations, not fresh recovery executions:
 | Implementation: focused command below (`after-focused.txt`) | 11 passed, 0 skips/failures; 0.781 s | 4.481 s |
 | Implementation: first full command after focused (`after-server-full.txt`) | 51 total, 50 passed, 1 optional Kokoro skip, 0 failures; 6.157 s | 9.798 s |
 | Implementation: `swift build --package-path server` (`after-build.txt`) | Exit 0 | 4.996 s |
-| Implementation: `bash ios/Convoke/scripts/test-portable-core.sh` (`after-portable.txt`) | 73 passed, 0 skips/failures; 0.736 s | 4.438 s |
+| Implementation: `bash ios/Converse/scripts/test-portable-core.sh` (`after-portable.txt`) | 73 passed, 0 skips/failures; 0.736 s | 4.438 s |
 
 The exact focused command is:
 
@@ -101,7 +101,7 @@ commands/output are retained in `/home/agent/evidence/51/recovery-*.log`.
 | `swift build --package-path server` | Exit 0; new sandbox dependency fetch/build | 118.865 s |
 | Exact focused command above | Exit 0; 11 passed, 0 skips/failures; 0.728 s XCTest | 7.582 s |
 | `swift test --package-path server` | Exit 0; 51 total, 50 passed, 1 optional Kokoro skip, 0 failures; 6.431 s XCTest | 9.910 s |
-| `bash ios/Convoke/scripts/test-portable-core.sh` | Exit 0; 73 passed, 0 skips/failures; 1.023 s XCTest | 4.608 s |
+| `bash ios/Converse/scripts/test-portable-core.sh` | Exit 0; 73 passed, 0 skips/failures; 1.023 s XCTest | 4.608 s |
 
 All seven `StreamingFailureTests` passed on Linux. No failed run was retried or
 hidden. `git diff 787e590 -- server ios protocol .github .factory` is empty;

@@ -1,6 +1,6 @@
 # Streaming bounds and failure handling
 
-Implementation for [issue 27](https://github.com/markdlabrecque/convoke/issues/27), based on main at `4ce682b`, branch `slice-4-27`. Pending and blocked results in the historical Linux snapshot describe that revision, not current acceptance.
+Implementation for [issue 27](https://github.com/markdlabrecque/converse/issues/27), based on main at `4ce682b`, branch `slice-4-27`. Pending and blocked results in the historical Linux snapshot describe that revision, not current acceptance.
 
 ## Acceptance evidence review
 
@@ -8,12 +8,12 @@ Reviewed `main` at `2d6d82b` and existing results; no tests were rerun for this 
 
 | Criterion | Evidence |
 | --- | --- |
-| Cumulative bounds and bounded queues | The [original software audit](https://github.com/markdlabrecque/convoke/issues/27) and [regression matrix](slice-4-29-verification.md) cover PCM and frame caps, played-buffer accounting, overflow, and socket backpressure. The latest applicable [Linux](https://github.com/markdlabrecque/convoke/actions/runs/44247366572), [Mac server](https://github.com/markdlabrecque/convoke/actions/runs/44247366630), and [Apple](https://github.com/markdlabrecque/convoke/actions/runs/44245642212) CI runs passed. |
+| Cumulative bounds and bounded queues | The [original software audit](https://github.com/markdlabrecque/converse/issues/27) and [regression matrix](slice-4-29-verification.md) cover PCM and frame caps, played-buffer accounting, overflow, and socket backpressure. The latest applicable [Linux](https://github.com/markdlabrecque/converse/actions/runs/44247366572), [Mac server](https://github.com/markdlabrecque/converse/actions/runs/44247366630), and [Apple](https://github.com/markdlabrecque/converse/actions/runs/44245642212) CI runs passed. |
 | Real upstream cancellation | The [passing Mac gate](development.md#passing-result-after-peer-observation-correction) observed actual Kokoro HTTP peer closure during reads, stalled/failed writes, disconnect and deadline. The earlier failure was in the peer's ability to observe closure, not evidence of a production cancellation defect. |
-| Real iOS playback adapter stops and drains | The [recorded opt-in iOS simulator rerun](https://github.com/markdlabrecque/convoke/pull/90) at `ef74132` passed all three tests (iPhone 17 simulator, iOS 27.2 `24B8117`). The tests exercise actual engine drain, explicit stop cancelling a pending drain and allowing replacement playback, and adapter teardown after an injected interruption. The player, queue and runtime tests are unchanged from that revision. The injected interruption proves adapter wiring, not a real device interruption or route change. |
-| No partial success and no content logging | The [software audit](https://github.com/markdlabrecque/convoke/issues/27) records failed-stream/no-done coverage, validated completion plus player drain, and content-free streaming diagnostics. The [physical session](slice-4-30-device-session.md) separately records the scope of its privacy check. |
+| Real iOS playback adapter stops and drains | The [recorded opt-in iOS simulator rerun](https://github.com/markdlabrecque/converse/pull/90) at `ef74132` passed all three tests (iPhone 17 simulator, iOS 27.2 `24B8117`). The tests exercise actual engine drain, explicit stop cancelling a pending drain and allowing replacement playback, and adapter teardown after an injected interruption. The player, queue and runtime tests are unchanged from that revision. The injected interruption proves adapter wiring, not a real device interruption or route change. |
+| No partial success and no content logging | The [software audit](https://github.com/markdlabrecque/converse/issues/27) records failed-stream/no-done coverage, validated completion plus player drain, and content-free streaming diagnostics. The [physical session](slice-4-30-device-session.md) separately records the scope of its privacy check. |
 
-This satisfies the streaming robustness ticket's software and runtime criteria, not full physical acceptance. The owner closed [Slice 4](https://github.com/markdlabrecque/convoke/issues/25) with exceptions: real interruption and route changes are unverified on a physical iPhone, and physical retests of the [merged failure-message fix](https://github.com/markdlabrecque/convoke/issues/85) were waived, not passed. On December 10, 2026 the owner reported (main at or after `05845eb`, server started with `scripts/start-uat-server.sh`, Ollama on the Mac) that route changes and server loss mid-reply passed; real phone-call interruption was waived by the owner, not passed; the Kokoro-loss retest remains waived.
+This satisfies the streaming robustness ticket's software and runtime criteria, not full physical acceptance. The owner closed [Slice 4](https://github.com/markdlabrecque/converse/issues/25) with exceptions: real interruption and route changes are unverified on a physical iPhone, and physical retests of the [merged failure-message fix](https://github.com/markdlabrecque/converse/issues/85) were waived, not passed. On December 10, 2026 the owner reported (main at or after `05845eb`, server started with `scripts/start-uat-server.sh`, Ollama on the Mac) that route changes and server loss mid-reply passed; real phone-call interruption was waived by the owner, not passed; the Kokoro-loss retest remains waived.
 
 ## Bounds and cancellation
 
@@ -34,10 +34,10 @@ Run November 14, 2026. Environment: Linux `7.2.15-1-omarchy`, x86_64, Swift `6.4
 | `swift build --package-path server` | Pass, exit 0 |
 | `swift test --package-path server` | Pass, exit 0; 46 tests executed, 1 skipped, 0 failures |
 | `swift test --package-path server --filter StreamingFailureTests` repeat run | Pass, exit 0; 7 tests, 0 failures |
-| `swiftc -frontend -parse ios/Convoke/App/PCMPlayer.swift` | Pass, syntax only. Does not resolve Apple frameworks or replace an Apple build. |
-| Real-sidecar smoke within server suite | Skipped because `CONVOKE_TEST_KOKORO_URL` was unset. No real Kokoro result claimed. |
-| `swift build --package-path ios/Convoke` | Blocked, exit 1; Linux has no `Combine` module. Full Apple build remains Pending. |
-| `swift test --package-path ios/Convoke` | Blocked, exit 1; Linux has no `Combine` module. Full Apple package tests remain Pending. |
+| `swiftc -frontend -parse ios/Converse/App/PCMPlayer.swift` | Pass, syntax only. Does not resolve Apple frameworks or replace an Apple build. |
+| Real-sidecar smoke within server suite | Skipped because `CONVERSE_TEST_KOKORO_URL` was unset. No real Kokoro result claimed. |
+| `swift build --package-path ios/Converse` | Blocked, exit 1; Linux has no `Combine` module. Full Apple build remains Pending. |
+| `swift test --package-path ios/Converse` | Blocked, exit 1; Linux has no `Combine` module. Full Apple package tests remain Pending. |
 | Portable streaming-core subset described below | Pass, exit 0; 5 tests, 0 failures |
 | `git diff --check` | Pass |
 | macOS voice adapter build/tests | Pending, requires macOS/Apple frameworks |
@@ -45,18 +45,18 @@ Run November 14, 2026. Environment: Linux `7.2.15-1-omarchy`, x86_64, Swift `6.4
 | Unsigned generic iPhoneOS build | Pending, Xcode/iPhoneOS SDK unavailable on Linux |
 | Actual AVAudioEngine scheduling, buffer release, speaker output and physical-iPhone streaming acceptance | Pending, requires Apple runtime/device. Pure queue tests are not hardware evidence. |
 
-Temporary full output: `/tmp/convoke-27-build.log`, `/tmp/convoke-27-tests.log`, `/tmp/convoke-27-focused.log`, `/tmp/convoke-27-ios-build.log`, `/tmp/convoke-27-ios-tests.log`, `/tmp/convoke-27-portable.log`. These are local build/test logs, not committed artifacts.
+Temporary full output: `/tmp/converse-27-build.log`, `/tmp/converse-27-tests.log`, `/tmp/converse-27-focused.log`, `/tmp/converse-27-ios-build.log`, `/tmp/converse-27-ios-tests.log`, `/tmp/converse-27-portable.log`. These are local build/test logs, not committed artifacts.
 
-The portable subset compiled unchanged copies of `Core/ResponseAccumulator.swift` and `Core/PCMPlaybackQueue.swift`, and ran the checked-in `PCMPlaybackQueueTests.swift` and `StreamingBoundsTests.swift` in a temporary Swift package named `ConvokeCore`. It does not substitute for the blocked full package or AVFoundation checks. Reproduce without changing the app package:
+The portable subset compiled unchanged copies of `Core/ResponseAccumulator.swift` and `Core/PCMPlaybackQueue.swift`, and ran the checked-in `PCMPlaybackQueueTests.swift` and `StreamingBoundsTests.swift` in a temporary Swift package named `ConverseCore`. It does not substitute for the blocked full package or AVFoundation checks. Reproduce without changing the app package:
 
 ```sh
 # From repository root.
-check_dir=$(mktemp -d /tmp/convoke-streaming-core.XXXXXX)
-mkdir -p "$check_dir/Sources/ConvokeCore" "$check_dir/Tests/ConvokeCoreTests"
-cp ios/Convoke/Core/{ResponseAccumulator,PCMPlaybackQueue}.swift "$check_dir/Sources/ConvokeCore/"
-cp ios/Convoke/Tests/{PCMPlaybackQueueTests,StreamingBoundsTests}.swift "$check_dir/Tests/ConvokeCoreTests/"
+check_dir=$(mktemp -d /tmp/converse-streaming-core.XXXXXX)
+mkdir -p "$check_dir/Sources/ConverseCore" "$check_dir/Tests/ConverseCoreTests"
+cp ios/Converse/Core/{ResponseAccumulator,PCMPlaybackQueue}.swift "$check_dir/Sources/ConverseCore/"
+cp ios/Converse/Tests/{PCMPlaybackQueueTests,StreamingBoundsTests}.swift "$check_dir/Tests/ConverseCoreTests/"
 printf '%s\n' '// swift-tools-version: 5.9' 'import PackageDescription' \
-  'let package = Package(name: "StreamingCoreChecks", targets: [.target(name: "ConvokeCore"), .testTarget(name: "ConvokeCoreTests", dependencies: ["ConvokeCore"])])' \
+  'let package = Package(name: "StreamingCoreChecks", targets: [.target(name: "ConverseCore"), .testTarget(name: "ConverseCoreTests", dependencies: ["ConverseCore"])])' \
   > "$check_dir/Package.swift"
 swift test --package-path "$check_dir"
 ```

@@ -1,0 +1,85 @@
+name: Converse
+options:
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "16.0"
+packages:
+  ConverseCore:
+    path: .
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+targets:
+  Converse:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    dependencies:
+      - package: ConverseCore
+      - target: ConverseWidgets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.converse.app
+        # Device signing team, previously set only in the generated project (b3ced8f).
+        DEVELOPMENT_TEAM: QS946Z5WWB
+        TARGETED_DEVICE_FAMILY: "1"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Converse
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        NSSupportsLiveActivities: true
+        # Capture and playback continue in the background while a call is active.
+        # CallKit refuses every call transaction as unentitled
+        # (CXErrorCodeRequestTransactionError 1) unless the app declares voip.
+        UIBackgroundModes: [audio, voip]
+        NSMicrophoneUsageDescription: Converse records speech to send your recognized words to your configured server.
+        NSLocalNetworkUsageDescription: Converse connects to your development server on your Mac.
+        NSAppTransportSecurity:
+          # Developer-only: arbitrary numeric Tailscale IPs must work on iOS.
+          # Do not add NSAllowsLocalNetworking alongside this key: its presence
+          # causes iOS 10+ to ignore NSAllowsArbitraryLoads.
+          NSAllowsArbitraryLoads: true
+  ConverseWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widgets, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.converse.app.widgets
+        DEVELOPMENT_TEAM: QS946Z5WWB
+        TARGETED_DEVICE_FAMILY: "1"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Converse
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  ConverseTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests, App/WebSocketTransport.swift, App/AppleSpeechCapture.swift, App/PCMPlayer.swift]
+    dependencies:
+      - package: ConverseCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.converse.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Converse:
+    build:
+      targets:
+        Converse: all
+        ConverseTests: [test]
+    test:
+      targets: [ConverseTests]

@@ -1,10 +1,10 @@
-# Convoke Strategy
+# Converse Strategy
 
 ## Vision
 
 <!-- vision: author-approved 2026-11-23 -->
 
-`convoke` exists so that a person can talk with their own agent hands-free and hear it answer, through a server they run themselves.
+`converse` exists so that a person can talk with their own agent hands-free and hear it answer, through a server they run themselves.
 It serves the single owner who self-hosts the server, and it turns their spoken utterance into finalized text for the agent and the agent's reply into speech.
 It owns exactly one thing: the spoken turn between a user and an agent.
 
@@ -20,14 +20,14 @@ An unmatched answer is asked once more, and a second unmatched answer, silence, 
 
 ### The agent belongs to someone else
 
-Convoke holds no agent logic of its own: it does not judge which actions are safe, and the assumed yes is the only decision it makes on a user's behalf.
+Converse holds no agent logic of its own: it does not judge which actions are safe, and the assumed yes is the only decision it makes on a user's behalf.
 It is agnostic about what receives its text: anything the owner wires up behind an OpenAI-compatible chat endpoint, such as Hermes, Claude Code, Codex or Pi.
 The server speaks only that endpoint, and its code names no agent and knows no agent's tools.
 An adapter for an agent's native API is a separate program in its own repository that presents that endpoint, using only its agent's documented public surface.
-Progress, permission requests and cancellation reach Convoke only through optional extensions to that endpoint, published in `protocol/` as a versioned spec with JSON Schemas and fixtures, and an adapter is Convoke-compatible only when it passes them.
+Progress, permission requests and cancellation reach Converse only through optional extensions to that endpoint, published in `protocol/` as a versioned spec with JSON Schemas and fixtures, and an adapter is Converse-compatible only when it passes them.
 The owner maintains one reference adapter, for Hermes, in a sibling repository: the documentation links to it as the worked example, and CI runs an end-to-end check against it that must pass before anything merges.
 Wiring an agent up is the owner's job, and beyond that example the documentation explains how in general, without a guide for a particular hosted provider.
-Convoke works with unmodified, officially released agents: no fork, core patch, private-API monkeypatch or custom build ships, and a feature the public surface cannot support safely waits.
+Converse works with unmodified, officially released agents: no fork, core patch, private-API monkeypatch or custom build ships, and a feature the public surface cannot support safely waits.
 The iPhone app is a microphone, a speaker and a socket, and matching a spoken yes or no is the only interpretation of words it does: there are no voice commands, not even one to end a conversation.
 
 ### Fail closed, never substitute
@@ -65,7 +65,7 @@ Session, conversation, turn, utterance and reply mean what `GLOSSARY.md` says th
 
 ### Scope
 
-Convoke is not an agent, not an agent framework, not a speech model, not the agent's long-term memory and not a chat-log viewer.
+Converse is not an agent, not an agent framework, not a speech model, not the agent's long-term memory and not a chat-log viewer.
 It is not a hosted or multi-user service, and it has no application authentication, not even a bearer token, even though a connection can drive an agent whose permission requests are pre-approved: access control belongs to the network its owner controls.
 The iPhone on iOS 26 is the only client: no browser client and no Android client, including one a contributor offers to maintain.
 Agent-text streaming, resuming an interrupted turn, manual submit, tap-to-approve controls, wake phrases, voice commands, cloud recognition, in-server agent adapters, tool-to-phrase tables, sorting actions into safe and dangerous, and expiring history by age are out of scope.

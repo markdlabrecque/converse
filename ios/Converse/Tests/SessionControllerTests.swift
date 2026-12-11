@@ -1,0 +1,1627 @@
+import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+@testable import ConverseCore
+
+@MainActor
+final class SessionControllerTests: XCTestCase {
+    private var defaults: UserDefaults!
+    private var defaultsName: String!
+    private var transport: FakeTransport!
+    private var speech: FakeSpeech!
+    private var timer: FakeTimer!
+    private var silence: FakeTimer!
+    private var player: FakePlayer!
+    private var call: FakeCall!
+    private var session: SessionController!
+    private var logs: [String] = []
+
+    private func makeSession() {
+        defaultsName = "ConverseTests.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: defaultsName)!
+        transport = FakeTransport()
+        speech = FakeSpeech()
+        timer = FakeTimer()
+        silence = FakeTimer()
+        player = FakePlayer()
+        call = FakeCall()
+        session = SessionController(defaults: defaults, transport: transport, recognition: speech,
+                                    timer: timer, silenceTimer: silence, player: player, call: call,
+                                    log: { [weak self] in self?.logs.append($0) })
+        addTeardownBlock { [session, speech, transport, call, defaultsName] in
+            await MainActor.run {
+                session?.disconnect()
+                call?.pendingStart?.resume()
+                call?.pendingStart = nil
+                transport?.pendingConnect?.resume()
+                transport?.pendingConnect = nil
+                speech?.pendingStart?.resume()
+                speech?.pendingStart = nil
+                speech?.pendingFinish?.resume(returning: "")
+                speech?.pendingFinish = nil
+                transport?.onConnectHeld = nil
+            }
+            UserDefaults(suiteName: defaultsName!)?.removePersistentDomain(forName: defaultsName!)
+        }
+    }
+
+    private func connect() async {
+        session.serverURL = "ws://100.100.100.100:8080/conversation"
+        await session.connect()
+        XCTAssertEqual(session.state, .ready)
+    }
+
+    func testURLPersistsAndDefaultIsExample() async {
+        makeSession()
+        XCTAssertEqual(session.serverURL, SessionController.exampleURL)
+        session.serverURL = "ws://100.1.2.3:8080/conversation"
+        let reloaded = SessionController(defaults: defaults, transport: FakeTransport(),
+                                         recognition: FakeSpeech(), timer: FakeTimer(),
+                                         silenceTimer: FakeTimer(), player: FakePlayer(),
+                                         call: FakeCall())
+        XCTAssertEqual(reloaded.serverURL, session.serverURL)
+        XCTAssertEqual(defaults.persistentDomain(forName: defaultsName) as? [String: String],
+                       [SessionController.urlDefaultsKey: session.serverURL])
+    }
+
+    func testConnectDisconnectAndDuplicateConnect() async {
+        makeSession()
+        await connect()
+        XCTAssertEqual(speech.starts, 0)
+        XCTAssertFalse(session.isConversationActive)
+        await session.connect()
+        XCTAssertEqual(transport.connects, 1)
+        XCTAssertEqual(transport.url?.absoluteString, session.serverURL)
+        session.disconnect()
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(transport.disconnects, 1)
+        XCTAssertEqual(player.stops, 1)
+    }
+
+    func testInvalidURLsNeverConnect() async {
+        makeSession()
+        for value in [SessionController.exampleURL, "", "https://example.com", "ws:///", "ws://user:secret@host/a", "ws://host/a#fragment"] {
+            session.serverURL = value
+            await session.connect()
+            XCTAssertEqual(session.state, .disconnected, value)
+        }
+        XCTAssertEqual(transport.connects, 0)
+    }
+
+    func testCaptureOnlyInReadyAndWaitingGatesRecording() async {
+        makeSession()
+        await session.startCapture()
+        XCTAssertEqual(speech.starts, 0)
+        await connect()
+        await session.startCapture()
+        await session.startCapture()
+        XCTAssertEqual(speech.starts, 1)
+        XCTAssertEqual(session.state, .recording)
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .waiting)
+        await session.startCapture()
+        XCTAssertEqual(speech.starts, 1)
+    }
+
+    func testTrimmedFinalTranscriptIsJSONTextFrame() async throws {
+        makeSession()
+        await connect()
+        speech.text = " \nHello \"world\" 👋\n "
+        await session.startCapture()
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .waiting)
+        let frame = try XCTUnwrap(transport.sent.first)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: String])
+        XCTAssertEqual(json, ["type": "user.text", "text": "Hello \"world\" 👋"])
+        XCTAssertLessThanOrEqual(frame.utf8.count, 32768)
+        XCTAssertTrue(logs.isEmpty)
+        XCTAssertEqual(defaults.persistentDomain(forName: defaultsName) as? [String: String],
+                       [SessionController.urlDefaultsKey: session.serverURL])
+    }
+
+    func testEmptyResultsReturnToReadyWithoutSending() async {
+        makeSession()
+        await connect()
+        for value in ["", " \n\t "] {
+            speech.text = value
+            await session.startCapture()
+            await session.submitCapture()
+            XCTAssertEqual(session.state, .ready)
+        }
+        XCTAssertTrue(transport.sent.isEmpty)
+    }
+
+    func testUTF8LimitAndEscapedFrameLimit() async {
+        makeSession()
+        await connect()
+        let atLimit = String(repeating: "👋", count: 4096) // Four UTF-8 bytes each.
+        let rejected = [
+            (String(repeating: "x", count: 16385), "Recognized text exceeds 16384 UTF-8 bytes"),
+            (atLimit + "x", "Recognized text exceeds 16384 UTF-8 bytes"),
+            // 8192 UTF-8 bytes, but each control character expands to six JSON bytes.
+            (String(repeating: "\u{01}", count: 8192), "Outgoing frame exceeds 32768 UTF-8 bytes"),
+        ]
+        for (text, diagnostic) in rejected {
+            speech.text = text
+            await session.startCapture()
+            await session.submitCapture()
+            XCTAssertEqual(session.state, .ready)
+            XCTAssertTrue(transport.sent.isEmpty)
+            XCTAssertEqual(session.errorMessage, "That was too long to send. Try a shorter turn.")
+            XCTAssertEqual(logs.last, diagnostic)
+        }
+        speech.text = atLimit
+        await session.startCapture()
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .waiting)
+        XCTAssertEqual(transport.sent.count, 1)
+    }
+
+    func testTimeoutSubmitsOnce() async {
+        makeSession()
+        await connect()
+        await session.startCapture()
+        XCTAssertEqual(timer.seconds, 300)
+        speech.onSpeech?()
+        let sent = expectation(description: "Timeout sends a frame")
+        transport.onSend = { sent.fulfill() }
+        timer.fire()
+        await fulfillment(of: [sent], timeout: 2)
+        XCTAssertEqual(transport.sent.count, 1)
+        XCTAssertEqual(session.state, .waiting)
+        await session.submitCapture()
+        XCTAssertEqual(transport.sent.count, 1)
+    }
+
+    func testDisconnectDiscardsCaptureAndCancelsTimer() async {
+        makeSession()
+        await connect()
+        await session.startCapture()
+        session.disconnect()
+        XCTAssertEqual(speech.cancels, 1)
+        XCTAssertNil(timer.action)
+        XCTAssertEqual(player.stops, 1)
+        await session.submitCapture()
+        XCTAssertTrue(transport.sent.isEmpty)
+        await connect()
+        XCTAssertEqual(session.state, .ready)
+    }
+
+    func testRemoteDisconnectCleansUp() async {
+        makeSession()
+        await connect()
+        await session.startCapture()
+        transport.onDisconnect?()
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(session.errorMessage, "The connection to the server failed. Connect again to start a new conversation.")
+        XCTAssertEqual(speech.cancels, 1)
+        XCTAssertNil(timer.action)
+    }
+
+    func testRemoteCloseRecoveryAndStaleCallback() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        let oldClose = transport.onDisconnect
+        oldClose?()
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(session.state, .disconnected)
+        await session.startConversation()
+        XCTAssertEqual(speech.starts, 1)
+        await connect()
+        XCTAssertNil(session.errorMessage)
+        XCTAssertFalse(session.isConversationActive)
+        oldClose?()
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertNil(session.errorMessage)
+        await session.startConversation()
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertEqual(speech.starts, 2)
+    }
+
+    func testIntentionalDisconnectIgnoresLateCloseAndPreservesRecognitionError() async {
+        makeSession()
+        await connect()
+        speech.startError = TestError.failed
+        await session.startConversation()
+        let specific = session.errorMessage
+        XCTAssertNotNil(specific)
+        let oldClose = transport.onDisconnect
+        oldClose?()
+        XCTAssertEqual(session.errorMessage, specific)
+        await connect()
+        let intentionalClose = transport.onDisconnect
+        session.disconnect()
+        intentionalClose?()
+        XCTAssertNil(session.errorMessage)
+        XCTAssertEqual(session.state, .disconnected)
+    }
+
+    func testPermissionAndRecognitionErrorsReturnToReadyWithoutTextLogs() async {
+        makeSession()
+        await connect()
+        speech.startError = TestError.failed
+        await session.startCapture()
+        XCTAssertEqual(session.state, .ready)
+        speech.startError = nil
+        await session.startCapture()
+        speech.onFailure?()
+        XCTAssertEqual(session.state, .ready)
+        speech.finishError = TestError.failed
+        await session.startCapture()
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertTrue(transport.sent.isEmpty)
+        XCTAssertEqual(logs, Array(repeating: "Speech permission or recognition failed", count: 3))
+    }
+
+    func testConnectAndSendErrorsDisconnect() async {
+        makeSession()
+        session.serverURL = "ws://localhost:8080/conversation"
+        transport.connectError = TestError.failed
+        await session.connect()
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(session.errorMessage, "Could not connect to the server.")
+        transport.connectError = nil
+        await connect()
+        transport.sendError = TestError.failed
+        await session.startCapture()
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(session.errorMessage, "Sending to the server failed.")
+    }
+
+    func testRemoteCloseDuringConnectRetainsConnectFailure() async throws {
+        makeSession()
+        session.serverURL = "ws://localhost:8080/conversation"
+        transport.holdConnect = true
+        let held = expectation(description: "connect held")
+        transport.onConnectHeld = { held.fulfill() }
+        let connecting = AsyncTestGate.Operation { await self.session.connect() }
+        defer { connecting.cancel() }
+        await fulfillment(of: [held], timeout: 2)
+        transport.onDisconnect?()
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(session.errorMessage, "Could not connect to the server.")
+        transport.pendingConnect?.resume()
+        transport.pendingConnect = nil
+        try await connecting.join(named: "closed connect returned")
+        XCTAssertEqual(session.state, .disconnected)
+    }
+
+    func testDisconnectDuringConnectIgnoresLateSuccess() async throws {
+        makeSession()
+        session.serverURL = "ws://localhost:8080/conversation"
+        transport.holdConnect = true
+        let held = expectation(description: "transport connect callback is held")
+        transport.onConnectHeld = { held.fulfill() }
+        let connecting = AsyncTestGate.Operation { await self.session.connect() }
+        defer { connecting.cancel() }
+        guard await XCTWaiter.fulfillment(of: [held], timeout: 2) == .completed else {
+            XCTFail("Timed out waiting for transport connect callback to be held")
+            connecting.cancel()
+            session.disconnect()
+            transport.pendingConnect?.resume()
+            transport.pendingConnect = nil
+            return
+        }
+        XCTAssertEqual(session.state, .connecting)
+        await session.startCapture()
+        XCTAssertEqual(speech.starts, 0)
+        let oldClose = transport.onDisconnect
+        session.disconnect()
+        oldClose?()
+        XCTAssertNil(session.errorMessage)
+        transport.pendingConnect?.resume()
+        transport.pendingConnect = nil
+        try await connecting.join(named: "stale connect returned")
+        XCTAssertEqual(session.state, .disconnected)
+    }
+
+    func testDisconnectDuringPermissionRequestIgnoresLateStart() async throws {
+        makeSession()
+        await connect()
+        speech.holdStart = true
+        let starting = AsyncTestGate.Operation { await self.session.startCapture() }
+        defer { starting.cancel() }
+        try await speech.events.wait(until: { self.speech.pendingStart != nil }, named: "speech start callback held")
+        await session.submitCapture()
+        XCTAssertTrue(transport.sent.isEmpty)
+        session.disconnect()
+        speech.pendingStart?.resume()
+        speech.pendingStart = nil
+        try await starting.join(named: "stale permission start returned")
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertNil(timer.action)
+    }
+
+    func testDisconnectDuringFinalizationDoesNotSendLateTranscript() async throws {
+        makeSession()
+        await connect()
+        await session.startCapture()
+        speech.holdFinish = true
+        let submitting = AsyncTestGate.Operation { await self.session.submitCapture() }
+        defer { submitting.cancel() }
+        try await speech.events.wait(until: { self.speech.pendingFinish != nil }, named: "speech finish callback held")
+        await session.submitCapture()
+        session.disconnect()
+        await connect()
+        speech.pendingFinish?.resume(returning: "discard me")
+        speech.pendingFinish = nil
+        try await submitting.join(named: "stale finalization returned after reconnect")
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertTrue(transport.sent.isEmpty)
+    }
+
+    func testStaleTimerCannotSubmitNewCapture() async {
+        makeSession()
+        await connect()
+        await session.startCapture()
+        let oldTimeout = timer.action
+        session.disconnect()
+        await connect()
+        await session.startCapture()
+        oldTimeout?()
+        // Let the timeout task run before checking the new capture.
+        await Task.yield()
+        await Task.yield()
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertTrue(transport.sent.isEmpty)
+    }
+
+    func testStaleRecognitionFailureCannotEndNewCapture() async {
+        makeSession()
+        await connect()
+        await session.startCapture()
+        let oldFailure = speech.onFailure
+        session.disconnect()
+        await connect()
+        await session.startCapture()
+        oldFailure?()
+        XCTAssertEqual(session.state, .recording)
+    }
+
+    // MARK: Explicit Start (button and shortcut)
+
+    func testExplicitStartConnectsSavedURLThenListensOnce() async throws {
+        makeSession()
+        session.serverURL = "ws://localhost:8080/conversation"
+        transport.holdConnect = true
+        let held = expectation(description: "Start is connecting")
+        transport.onConnectHeld = { held.fulfill() }
+        let start = try await acceptedStart()
+        await fulfillment(of: [held], timeout: 2)
+        XCTAssertEqual(session.state, .connecting)
+        XCTAssertEqual(transport.url?.absoluteString, defaults.string(forKey: SessionController.urlDefaultsKey))
+        XCTAssertEqual(speech.starts, 0)
+        guard case .alreadyInProgress = await requestStart() else { return XCTFail("Duplicate Start was accepted") }
+        transport.pendingConnect?.resume()
+        transport.pendingConnect = nil
+        await start.value
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertEqual(transport.connects, 1)
+        XCTAssertEqual(speech.starts, 1)
+        guard case .alreadyInProgress = await requestStart() else { return XCTFail("Active conversation was replaced") }
+        XCTAssertEqual(speech.starts, 1)
+    }
+
+    func testStartDuringConnectOnlyHandshakeIsNotAccepted() async throws {
+        makeSession()
+        session.serverURL = "ws://localhost:8080/conversation"
+        transport.holdConnect = true
+        let held = expectation(description: "Connect-only handshake held")
+        transport.onConnectHeld = { held.fulfill() }
+        let connecting = AsyncTestGate.Operation { await self.session.connect() }
+        await fulfillment(of: [held], timeout: 2)
+        guard case .connectionInProgress = await requestStart() else {
+            return XCTFail("A Connect-only handshake must not be reported as an accepted Start")
+        }
+        transport.pendingConnect?.resume()
+        transport.pendingConnect = nil
+        try await connecting.join(named: "Connect-only handshake completed")
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(speech.starts, 0)
+        let retry = try await acceptedStart()
+        await retry.value
+        XCTAssertEqual(transport.connects, 1)
+        XCTAssertEqual(speech.starts, 1)
+    }
+
+    func testExplicitStartReusesReadyConnection() async throws {
+        makeSession()
+        await connect()
+        XCTAssertEqual(speech.starts, 0, "Connect alone must not start capture")
+        let start = try await acceptedStart()
+        await start.value
+        XCTAssertEqual(transport.connects, 1)
+        XCTAssertEqual(speech.starts, 1)
+        XCTAssertEqual(session.state, .recording)
+    }
+
+    func testExplicitStartFailuresRequireManualRetry() async throws {
+        makeSession()
+        let invalid = try await acceptedStart()
+        await invalid.value
+        XCTAssertEqual(session.errorMessage, "Enter a valid ws:// or wss:// URL.")
+        XCTAssertEqual(transport.connects, 0)
+        XCTAssertEqual(speech.starts, 0)
+
+        session.serverURL = "ws://localhost:8080/conversation"
+        transport.connectError = TestError.failed
+        let failed = try await acceptedStart()
+        await failed.value
+        XCTAssertEqual(session.errorMessage, "Could not connect to the server.")
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(transport.connects, 1)
+        XCTAssertEqual(speech.starts, 0)
+
+        transport.connectError = nil
+        speech.startError = SpeechCaptureError.microphoneDenied
+        let denied = try await acceptedStart()
+        await denied.value
+        XCTAssertEqual(session.errorMessage, SpeechCaptureError.microphoneDenied.message)
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(speech.starts, 1)
+
+        speech.startError = nil
+        let retry = try await acceptedStart()
+        await retry.value
+        XCTAssertEqual(transport.connects, 2)
+        XCTAssertEqual(speech.starts, 2)
+        XCTAssertNil(session.errorMessage)
+    }
+
+    func testDisconnectInvalidatesHandshakeBeforeReplacementConnect() async throws {
+        makeSession()
+        session.serverURL = "ws://localhost:8080/conversation"
+        transport.holdConnect = true
+        let held = expectation(description: "Start handshake held")
+        transport.onConnectHeld = { held.fulfill() }
+        let start = try await acceptedStart()
+        await fulfillment(of: [held], timeout: 2)
+        session.disconnect() // The Disconnect button and background teardown both use this.
+        transport.holdConnect = false
+        await connect()
+        transport.pendingConnect?.resume()
+        transport.pendingConnect = nil
+        await start.value
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(transport.connects, 2)
+        XCTAssertEqual(speech.starts, 0)
+        XCTAssertNil(session.errorMessage)
+    }
+
+    func testHandshakeCompletingWhileInactiveCannotStartUntilSceneIsActive() async throws {
+        makeSession()
+        session.serverURL = "ws://localhost:8080/conversation"
+        transport.holdConnect = true
+        let transportHeld = expectation(description: "Start handshake held")
+        transport.onConnectHeld = { transportHeld.fulfill() }
+        let scene = AsyncTestGate()
+        let sceneHeld = expectation(description: "Wait for active scene after handshake")
+        scene.onWait = { sceneHeld.fulfill() }
+        var active = true
+        let start = try await acceptedStart { isCurrent in
+            if !active { try? await scene.wait(after: 0, named: "scene activation") }
+            return active && isCurrent()
+        }
+        await fulfillment(of: [transportHeld], timeout: 2)
+        active = false
+        transport.pendingConnect?.resume()
+        transport.pendingConnect = nil
+        await fulfillment(of: [sceneHeld], timeout: 2)
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(speech.starts, 0)
+        // Backgrounding invalidates the pending Start even if the phone immediately returns.
+        session.disconnect()
+        active = true
+        scene.signal()
+        await start.value
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(speech.starts, 0)
+        XCTAssertNil(session.errorMessage)
+    }
+
+    func testColdHandoffWaitsForActivationAndIsConsumedOnce() async throws {
+        makeSession()
+        session.serverURL = "ws://localhost:8080/conversation"
+        let scene = AsyncTestGate()
+        let held = expectation(description: "Shortcut waiting for active scene")
+        scene.onWait = { held.fulfill() }
+        let handoff = Task { @MainActor in
+            await self.session.requestConversationStart { isCurrent in
+                (try? await scene.wait(after: 0, named: "scene activation")) != nil && isCurrent()
+            }
+        }
+        await fulfillment(of: [held], timeout: 2)
+        XCTAssertEqual(transport.connects, 0)
+        XCTAssertEqual(speech.starts, 0)
+        guard case .alreadyInProgress = await requestStart() else { return XCTFail("A second handoff was accepted") }
+        scene.signal()
+        guard case .accepted(let start) = await handoff.value else { return XCTFail("Active scene did not accept Start") }
+        await start.value
+        XCTAssertEqual(speech.starts, 1)
+        session.endConversation()
+        scene.signal()
+        XCTAssertEqual(transport.connects, 1)
+        XCTAssertEqual(speech.starts, 1)
+        XCTAssertEqual(session.state, .ready)
+    }
+
+    func testBackgroundBeforeColdHandoffActivationDoesNotReplayOnOrdinaryLaunch() async throws {
+        makeSession()
+        session.serverURL = "ws://localhost:8080/conversation"
+        let scene = AsyncTestGate()
+        let held = expectation(description: "Cold handoff waiting for activation")
+        scene.onWait = { held.fulfill() }
+        let handoff = Task { @MainActor in
+            await self.session.requestConversationStart { _ in
+                // Simulate the app becoming active on a later, ordinary launch.
+                (try? await scene.wait(after: 0, named: "scene activation")) != nil
+            }
+        }
+        await fulfillment(of: [held], timeout: 2)
+        session.disconnect() // App-level background notification.
+        scene.signal()
+        guard case .unavailable = await handoff.value else { return XCTFail("An interrupted Start was replayed") }
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(transport.connects, 0)
+        XCTAssertEqual(speech.starts, 0)
+        XCTAssertNil(session.errorMessage)
+    }
+
+    func testUnavailableOrCancelledHandoffDoesNotReplayOnLaterActivation() async throws {
+        makeSession()
+        session.serverURL = "ws://localhost:8080/conversation"
+        guard case .unavailable = await session.requestConversationStart(whenActive: { _ in false }) else {
+            return XCTFail("Unavailable scene accepted Start")
+        }
+        let scene = AsyncTestGate()
+        let held = expectation(description: "Shortcut waiting before cancellation")
+        scene.onWait = { held.fulfill() }
+        let handoff = Task { @MainActor in
+            await self.session.requestConversationStart { _ in
+                try? await scene.wait(after: 0, named: "scene activation")
+                return true // Even a racing success must not outlive the cancelled invocation.
+            }
+        }
+        await fulfillment(of: [held], timeout: 2)
+        handoff.cancel()
+        scene.signal()
+        guard case .unavailable = await handoff.value else { return XCTFail("Cancelled handoff accepted Start") }
+        XCTAssertEqual(transport.connects, 0)
+        await connect()
+        XCTAssertEqual(speech.starts, 0)
+        let explicitRetry = try await acceptedStart()
+        await explicitRetry.value
+        XCTAssertEqual(speech.starts, 1)
+    }
+
+    private func requestStart() async -> SessionController.StartRequest {
+        await session.requestConversationStart { $0() }
+    }
+
+    private func acceptedStart(
+        whenActive: @escaping @MainActor (@MainActor () -> Bool) async -> Bool = { $0() }
+    ) async throws -> Task<Void, Never> {
+        guard case .accepted(let attempt) = await session.requestConversationStart(whenActive: whenActive) else {
+            throw AsyncTestGate.Failure(description: "Expected Start to be accepted")
+        }
+        return attempt
+    }
+
+    // MARK: Hands-free conversation
+
+    func testStartConversationListensAndSilenceTimerOnlyRunsAfterSpeech() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertEqual(session.statusText, "Listening")
+        XCTAssertEqual(timer.seconds, 300)
+        // No speech yet: no silence countdown, so nothing can submit.
+        XCTAssertNil(silence.action)
+        speech.onSpeech?()
+        XCTAssertEqual(silence.seconds, 2.5)
+        XCTAssertNotNil(silence.action)
+        session.disconnect()
+    }
+
+    func testSilenceAfterSpeechSubmitsOnceAndRestartsOnMoreSpeech() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.onSpeech?()
+        let first = silence.action
+        speech.onSpeech?()
+        XCTAssertEqual(silence.schedules, 2, "Each transcript change restarts the countdown")
+        _ = first
+        let sent = expectation(description: "Silence sends a frame")
+        transport.onSend = { sent.fulfill() }
+        silence.fire()
+        await fulfillment(of: [sent], timeout: 2)
+        XCTAssertEqual(transport.sent.count, 1)
+        XCTAssertEqual(session.state, .waiting)
+        XCTAssertEqual(session.statusText, "Waiting for reply")
+        XCTAssertNil(timer.action, "Capture limit is cancelled after submission")
+        XCTAssertNil(silence.action)
+        XCTAssertEqual(speech.finishes, 1)
+    }
+
+    func testSpeechCallbackAfterSubmissionDoesNotRestartSilenceTimer() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.onSpeech?()
+        let late = speech.onSpeech
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .waiting)
+        late?()
+        XCTAssertNil(silence.action)
+    }
+
+    func testStaleSilenceTimerCannotSubmitNewCapture() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.onSpeech?()
+        let oldSilence = silence.action
+        session.disconnect()
+        await connect()
+        await session.startConversation()
+        oldSilence?()
+        await Task.yield()
+        await Task.yield()
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertTrue(transport.sent.isEmpty)
+        session.disconnect()
+    }
+
+    func testCaptureLimitWithoutSpeechKeepsListeningInActiveConversation() async throws {
+        makeSession()
+        await connect()
+        speech.text = "  "
+        await session.startConversation()
+        XCTAssertEqual(speech.starts, 1)
+        timer.fire()
+        try await speech.events.wait(until: { self.speech.starts >= 2 }, named: "listening restarted after empty capture")
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertTrue(transport.sent.isEmpty)
+        session.disconnect()
+    }
+
+    func testFinalizationFailureEndsConversationWithVisibleError() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.finishError = SpeechCaptureError.noFinalResult
+        speech.onSpeech?()
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(session.errorMessage, SpeechCaptureError.noFinalResult.message)
+        XCTAssertTrue(transport.sent.isEmpty)
+        XCTAssertNil(silence.action)
+        XCTAssertEqual(speech.starts, 1, "A failing recognizer must not retry in a loop")
+    }
+
+    func testStartupErrorsAreVisibleAndEndConversation() async {
+        makeSession()
+        await connect()
+        for error in [SpeechCaptureError.microphoneDenied, .unsupportedLocale, .modelPreparationFailed] {
+            speech.startError = error
+            await session.startConversation()
+            XCTAssertEqual(session.state, .ready)
+            XCTAssertFalse(session.isConversationActive)
+            XCTAssertFalse(session.isPreparing)
+            XCTAssertEqual(session.errorMessage, error.message)
+        }
+        // A new attempt clears the old error.
+        speech.startError = nil
+        await session.startConversation()
+        XCTAssertNil(session.errorMessage)
+        session.disconnect()
+    }
+
+    func testPreparationIsVisibleWhileModelIsPrepared() async throws {
+        makeSession()
+        await connect()
+        speech.holdStart = true
+        let starting = AsyncTestGate.Operation { await self.session.startConversation() }
+        defer { starting.cancel() }
+        try await speech.events.wait(until: { self.speech.pendingStart != nil }, named: "model preparation callback held")
+        XCTAssertEqual(session.statusText, "Preparing speech recognition")
+        XCTAssertTrue(session.isPreparing)
+        speech.pendingStart?.resume()
+        speech.pendingStart = nil
+        try await starting.join(named: "model preparation returned")
+        XCTAssertFalse(session.isPreparing)
+        XCTAssertEqual(session.statusText, "Listening")
+        session.disconnect()
+    }
+
+    func testStartConversationRequiresReadyAndIsNotReentrant() async {
+        makeSession()
+        await session.startConversation()
+        XCTAssertEqual(speech.starts, 0)
+        XCTAssertFalse(session.isConversationActive)
+        await connect()
+        await session.startConversation()
+        await session.startConversation()
+        XCTAssertEqual(speech.starts, 1)
+        session.disconnect()
+    }
+
+    func testEndConversationWhileListeningCancelsCaptureAndKeepsConnection() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.onSpeech?()
+        session.endConversation()
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(speech.cancels, 1)
+        XCTAssertNil(timer.action)
+        XCTAssertNil(silence.action)
+        XCTAssertEqual(transport.disconnects, 0)
+        await session.submitCapture()
+        XCTAssertTrue(transport.sent.isEmpty)
+        // A fresh conversation can start on the same connection.
+        await session.startConversation()
+        XCTAssertEqual(session.state, .recording)
+        session.disconnect()
+    }
+
+    func testEndConversationDuringPreparationIgnoresLateStart() async throws {
+        makeSession()
+        await connect()
+        speech.holdStart = true
+        let starting = AsyncTestGate.Operation { await self.session.startConversation() }
+        defer { starting.cancel() }
+        try await speech.events.wait(until: { self.speech.pendingStart != nil }, named: "preparation callback held before End")
+        session.endConversation()
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertFalse(session.isPreparing)
+        speech.pendingStart?.resume()
+        speech.pendingStart = nil
+        try await starting.join(named: "preparation returned after End")
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertNil(timer.action)
+        session.disconnect()
+    }
+
+    func testEndConversationDuringFinalizationDoesNotSendLateTranscript() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.holdFinish = true
+        let submitting = AsyncTestGate.Operation { await self.session.submitCapture() }
+        defer { submitting.cancel() }
+        try await speech.events.wait(until: { self.speech.pendingFinish != nil }, named: "finalization callback held before End")
+        XCTAssertEqual(session.statusText, "Finishing speech recognition")
+        session.endConversation()
+        speech.pendingFinish?.resume(returning: "discard me")
+        speech.pendingFinish = nil
+        try await submitting.join(named: "finalization returned after End")
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertTrue(transport.sent.isEmpty)
+        XCTAssertEqual(speech.starts, 1)
+        session.disconnect()
+    }
+
+    func testEndConversationIsNoOpWhenInactive() async {
+        makeSession()
+        await connect()
+        session.endConversation()
+        XCTAssertEqual(speech.cancels, 0)
+        XCTAssertEqual(session.state, .ready)
+    }
+
+    func testDisconnectEndsConversation() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        session.disconnect()
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertFalse(session.isPreparing)
+        XCTAssertNil(silence.action)
+    }
+
+    // MARK: Call
+
+    private static let callRefused = "iOS did not start the call. End any other call and try again."
+
+    func testStartRequestsExactlyOneCallBeforeCapture() async throws {
+        makeSession()
+        await connect()
+        var speechStartsAtCall: Int?
+        call.onStart = { speechStartsAtCall = self.speech.starts }
+        call.holdStart = true
+        let starting = AsyncTestGate.Operation { await self.session.startConversation() }
+        defer { starting.cancel() }
+        try await call.events.wait(until: { self.call.pendingStart != nil }, named: "call start held")
+        XCTAssertEqual(speechStartsAtCall, 0)
+        XCTAssertEqual(speech.starts, 0)
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertTrue(session.isCallActive)
+        await session.startConversation()
+        guard case .alreadyInProgress = await requestStart() else {
+            return XCTFail("A second Start was accepted while the call was starting")
+        }
+        XCTAssertEqual(call.starts.count, 1)
+        call.pendingStart?.resume()
+        call.pendingStart = nil
+        try await starting.join(named: "call started")
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertEqual(speech.starts, 1)
+        XCTAssertEqual(call.starts.count, 1)
+        XCTAssertTrue(call.ends.isEmpty)
+    }
+
+    func testExplicitStartRequestsOneCall() async throws {
+        makeSession()
+        session.serverURL = "ws://localhost:8080/conversation"
+        let start = try await acceptedStart()
+        await start.value
+        XCTAssertEqual(call.starts.count, 1)
+        XCTAssertEqual(speech.starts, 1)
+        XCTAssertEqual(session.state, .recording)
+    }
+
+    func testRefusedOrTimedOutCallLeavesConversationInactiveAndConnectionAsItWas() async throws {
+        makeSession()
+        await connect()
+        call.startError = TestError.failed
+        await session.startConversation()
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertFalse(session.isCallActive)
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(speech.starts, 0)
+        XCTAssertEqual(session.errorMessage, Self.callRefused)
+        XCTAssertEqual(transport.disconnects, 0)
+        XCTAssertTrue(call.ends.isEmpty)
+
+        // The system does not finish starting the call within its limit.
+        call.startError = nil
+        call.holdStart = true
+        let starting = AsyncTestGate.Operation { await self.session.startConversation() }
+        defer { starting.cancel() }
+        try await call.events.wait(until: { self.call.pendingStart != nil }, named: "call start held")
+        call.pendingStart?.resume(throwing: TestError.failed)
+        call.pendingStart = nil
+        try await starting.join(named: "timed-out call returned")
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(speech.starts, 0)
+        XCTAssertEqual(session.errorMessage, Self.callRefused)
+        XCTAssertEqual(transport.disconnects, 0)
+
+        // Start from Disconnected keeps the connection it opened.
+        session.disconnect()
+        call.holdStart = false
+        call.startError = TestError.failed
+        let start = try await acceptedStart()
+        await start.value
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(speech.starts, 0)
+        XCTAssertEqual(session.errorMessage, Self.callRefused)
+
+        call.startError = nil
+        await session.startConversation()
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertNil(session.errorMessage)
+    }
+
+    func testCallThatDidNotStartLogsOnlyErrorDomainAndCode() async {
+        makeSession()
+        await connect()
+        call.startError = NSError(domain: "com.apple.CallKit.error.requesttransaction", code: 1,
+                                  userInfo: [NSLocalizedDescriptionKey: "not for the log"])
+        await session.startConversation()
+        XCTAssertEqual(logs.last, "Call did not start: com.apple.CallKit.error.requesttransaction code 1")
+        XCTAssertEqual(session.errorMessage, Self.callRefused)
+    }
+
+    func testCallEndedEndsConversationInReadyRecordingAndWaiting() async {
+        // Recording: the connection stays open.
+        makeSession()
+        await connect()
+        await session.startConversation()
+        call.endFromSystem()
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertFalse(session.isCallActive)
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(speech.cancels, 1)
+        XCTAssertNil(timer.action)
+        XCTAssertEqual(transport.disconnects, 0)
+        XCTAssertTrue(call.ends.isEmpty, "iOS already ended the call")
+
+        // Ready within a conversation (muted).
+        await session.startConversation()
+        call.setMuted(true)
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertTrue(session.isConversationActive)
+        call.endFromSystem()
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertFalse(session.isMuted)
+        XCTAssertEqual(session.statusText, "Connected")
+        XCTAssertEqual(transport.disconnects, 0)
+
+        // Waiting: the reply is still arriving, so the connection closes.
+        await session.startConversation()
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .waiting)
+        call.endFromSystem()
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertTrue(call.ends.isEmpty)
+    }
+
+    func testCallEndedInBackgroundDisconnects() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        call.endFromSystem(inBackground: true)
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(transport.disconnects, 1)
+        XCTAssertNil(session.errorMessage)
+        XCTAssertTrue(call.ends.isEmpty)
+    }
+
+    func testEndConversationAndDisconnectEndCallNormallyOnce() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        session.endConversation()
+        session.endConversation()
+        session.disconnect()
+        XCTAssertEqual(call.ends, [FakeCall.End(id: call.id(0), failed: false)])
+        XCTAssertFalse(session.isCallActive)
+
+        await connect()
+        await session.startConversation()
+        session.disconnect()
+        session.disconnect()
+        XCTAssertEqual(call.ends.last, FakeCall.End(id: call.id(1), failed: false))
+        XCTAssertEqual(call.ends.count, 2)
+        // The provider's own end callback for that call is stale.
+        call.onEnded?(call.id(1), false)
+        XCTAssertEqual(call.ends.count, 2)
+    }
+
+    func testFailuresEndCallAsFailedOnce() async {
+        let failures: [(String, @MainActor (SessionControllerTests) async -> Void)] = [
+            ("recognition failure", { $0.speech.onFailure?() }),
+            ("finalization failure", { test in
+                test.speech.finishError = SpeechCaptureError.noFinalResult
+                await test.session.submitCapture()
+            }),
+            ("send failure", { test in
+                test.transport.sendError = TestError.failed
+                await test.session.submitCapture()
+            }),
+            ("remote disconnect", { $0.transport.onDisconnect?() }),
+        ]
+        for (name, fail) in failures {
+            makeSession()
+            await connect()
+            await session.startConversation()
+            await fail(self)
+            XCTAssertFalse(session.isConversationActive, name)
+            XCTAssertFalse(session.isCallActive, name)
+            XCTAssertEqual(call.ends, [FakeCall.End(id: call.id(0), failed: true)], name)
+            session.endConversation()
+            session.disconnect()
+            XCTAssertEqual(call.ends.count, 1, name)
+        }
+
+        makeSession()
+        await connect()
+        speech.startError = SpeechCaptureError.microphoneDenied
+        await session.startConversation()
+        XCTAssertEqual(call.ends, [FakeCall.End(id: call.id(0), failed: true)])
+    }
+
+    func testMuteWhileListeningCancelsCaptureAndSendsNothing() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.onSpeech?()
+        let oldSilence = silence.action
+        call.setMuted(true)
+        XCTAssertTrue(session.isMuted)
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(session.statusText, "Muted")
+        XCTAssertEqual(speech.cancels, 1)
+        XCTAssertNil(timer.action)
+        XCTAssertNil(silence.action)
+        XCTAssertNil(session.errorMessage)
+        oldSilence?()
+        await Task.yield()
+        await Task.yield()
+        await session.submitCapture()
+        XCTAssertTrue(transport.sent.isEmpty)
+        XCTAssertEqual(transport.disconnects, 0)
+        XCTAssertTrue(call.ends.isEmpty)
+
+        call.setMuted(false)
+        try await speech.events.wait(until: { self.speech.starts >= 2 }, named: "listening resumed after unmute")
+        XCTAssertFalse(session.isMuted)
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertEqual(session.statusText, "Listening")
+        XCTAssertTrue(transport.sent.isEmpty)
+    }
+
+    func testMuteWhileCallStartsKeepsMicrophoneClosed() async {
+        makeSession()
+        await connect()
+        call.onStart = { [unowned self] in self.call.setMuted(true) }
+        await session.startConversation()
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertTrue(session.isMuted)
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(speech.starts, 0)
+    }
+
+    func testMuteWhilePreparingDiscardsLateStart() async throws {
+        makeSession()
+        await connect()
+        speech.holdStart = true
+        let starting = AsyncTestGate.Operation { await self.session.startConversation() }
+        defer { starting.cancel() }
+        try await speech.events.wait(until: { self.speech.pendingStart != nil }, named: "preparation held before Mute")
+        call.setMuted(true)
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertFalse(session.isPreparing)
+        speech.pendingStart?.resume()
+        speech.pendingStart = nil
+        try await starting.join(named: "preparation returned after Mute")
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertNil(timer.action)
+        XCTAssertEqual(session.statusText, "Muted")
+    }
+
+    func testMuteWhileFinalizingDoesNotSendLateTranscript() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.holdFinish = true
+        let submitting = AsyncTestGate.Operation { await self.session.submitCapture() }
+        defer { submitting.cancel() }
+        try await speech.events.wait(until: { self.speech.pendingFinish != nil }, named: "finalization held before Mute")
+        call.setMuted(true)
+        speech.pendingFinish?.resume(returning: "discard me")
+        speech.pendingFinish = nil
+        try await submitting.join(named: "finalization returned after Mute")
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertTrue(transport.sent.isEmpty)
+        XCTAssertEqual(speech.starts, 1)
+    }
+
+    func testMuteWhileWaitingKeepsTurn() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        await session.submitCapture()
+        call.setMuted(true)
+        XCTAssertTrue(session.isMuted)
+        XCTAssertEqual(session.state, .waiting)
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertEqual(transport.sent.count, 1)
+        XCTAssertEqual(transport.disconnects, 0)
+    }
+
+    // MARK: Overlap capture during replies (#114)
+
+    private func waitUntil(_ named: String, _ condition: @escaping () -> Bool) async throws {
+        for _ in 0..<500 {
+            if condition() { return }
+            try await Task.sleep(nanoseconds: 2_000_000)
+        }
+        XCTFail("Timed out: \(named)")
+    }
+
+    /// Submits a turn and plays the reply's first audio chunk, optionally with agent.done.
+    private func startReply(done: Bool = false) async throws {
+        await session.submitCapture()
+        transport.frames = [
+            .string(#"{"type":"agent.text","text":"hi"}"#),
+            .string(#"{"type":"agent.audio","sequence":0,"data":"AAA="}"#),
+        ]
+        if done { transport.frames.append(.string(#"{"type":"agent.done","chunks":1}"#)) }
+        try await waitUntil("player begun") { self.player.onStarted != nil }
+    }
+
+    func testOverlapCaptureStartsWhenPlayerStartsNotWhileWaiting() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await startReply()
+        XCTAssertEqual(session.state, .waiting)
+        XCTAssertEqual(speech.starts, 1)
+        player.onStarted?()
+        XCTAssertEqual(session.state, .playing)
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        XCTAssertEqual(session.state, .playing)
+    }
+
+    func testOverlapCaptureDoesNotStartWhileMuted() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await startReply()
+        call.setMuted(true)
+        player.onStarted?()
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertEqual(session.state, .playing)
+        XCTAssertEqual(speech.starts, 1)
+    }
+
+    /// Plays the first chunk, waits for the overlap capture, then speaks over the reply.
+    private func bargeIn(done: Bool = false) async throws {
+        try await startReply(done: done)
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        speech.onSpeech?()
+    }
+
+    private func pushReplyFrames(audio: Int = 0, done: Bool = false) {
+        for i in 0..<audio {
+            transport.frames.append(.string(#"{"type":"agent.audio","sequence":\#(i + 1),"data":"AAA="}"#))
+        }
+        if done { transport.frames.append(.string(#"{"type":"agent.done","chunks":\#(audio + 1)}"#)) }
+    }
+
+    func testSpeechDuringReplyStopsPlayerAndStartsListening() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await startReply()
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        let stops = player.stops
+        let silences = silence.schedules
+        let limits = timer.schedules
+        speech.onSpeech?()
+        XCTAssertEqual(player.stops, stops + 1)
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertEqual(session.statusText, "Listening")
+        XCTAssertEqual(silence.schedules, silences + 1)
+        XCTAssertEqual(timer.schedules, limits + 1)
+        XCTAssertEqual(timer.seconds, SessionController.captureLimitSeconds)
+        XCTAssertEqual(transport.sent.count, 1)
+        XCTAssertNil(session.errorMessage)
+        XCTAssertTrue(logs.isEmpty)
+    }
+
+    func testInterruptedReplyDropsAudioAndDoneClearsIt() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await bargeIn()
+        let stops = player.stops
+        pushReplyFrames(audio: 2, done: true)
+        try await waitUntil("done clears reply") { self.player.stops > stops }
+        XCTAssertEqual(player.enqueues, 1, "Only the chunk played before barge-in")
+        XCTAssertEqual(player.begins, 1)
+        XCTAssertEqual(transport.sent.count, 1)
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertNil(session.errorMessage)
+        XCTAssertEqual(transport.disconnects, 0)
+    }
+
+    func testInterruptedReplyStillValidatesFrames() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await bargeIn()
+        transport.frames.append(.string(#"{"type":"agent.audio","sequence":5,"data":"AAA="}"#))
+        try await waitUntil("invalid frame disconnects") { self.session.state == .disconnected }
+        XCTAssertNotNil(session.errorMessage)
+    }
+
+    func testTranscriptBeforeDoneIsHeldAndSentOnceWhenDoneArrives() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.text = "next question"
+        try await bargeIn()
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .waiting)
+        XCTAssertEqual(transport.sent.count, 1)
+        pushReplyFrames(audio: 1, done: true)
+        try await waitUntil("held text sent") { self.transport.sent.count == 2 }
+        let frame = try XCTUnwrap(transport.sent.last)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: String])
+        XCTAssertEqual(json, ["type": "user.text", "text": "next question"])
+        XCTAssertEqual(session.state, .waiting)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(transport.sent.count, 2)
+        XCTAssertEqual(transport.disconnects, 0)
+    }
+
+    func testTranscriptAfterDoneIsSentAtOnce() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.text = "next question"
+        try await bargeIn()
+        pushReplyFrames(audio: 1, done: true)
+        try await waitUntil("frames consumed") { self.transport.frames.isEmpty }
+        for _ in 0..<20 { await Task.yield() }
+        await session.submitCapture()
+        XCTAssertEqual(transport.sent.count, 2)
+        XCTAssertEqual(session.state, .waiting)
+    }
+
+    func testBargeInAfterReplyFullyArrivedSendsAtOnce() async throws {
+        makeSession()
+        await connect()
+        player.holdEnd = true
+        await session.startConversation()
+        try await startReply(done: true)
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        try await waitUntil("end stream pending") { self.player.pendingEnd != nil }
+        speech.onSpeech?()
+        XCTAssertEqual(session.state, .recording)
+        await session.submitCapture()
+        XCTAssertEqual(transport.sent.count, 2)
+        XCTAssertEqual(session.state, .waiting)
+    }
+
+    func testEmptyTranscriptAfterBargeInSendsNothingAndKeepsListening() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await bargeIn()
+        speech.text = "  "
+        await session.submitCapture()
+        XCTAssertEqual(transport.sent.count, 1)
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertEqual(speech.starts, 3)
+    }
+
+    func testDrainWithoutBargeInTurnsOverlapCaptureIntoNextTurn() async throws {
+        makeSession()
+        await connect()
+        player.holdEnd = true
+        await session.startConversation()
+        try await startReply(done: true)
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        try await waitUntil("end stream pending") { self.player.pendingEnd != nil }
+        let cancels = speech.cancels
+        let limits = timer.schedules
+        player.drain()
+        try await waitUntil("next turn") { self.session.state == .recording }
+        XCTAssertEqual(speech.starts, 2, "No restart")
+        XCTAssertEqual(speech.cancels, cancels)
+        XCTAssertEqual(timer.schedules, limits + 1)
+        XCTAssertEqual(session.statusText, "Listening")
+        // The handed-over capture reacts to speech like any turn.
+        let silences = silence.schedules
+        speech.onSpeech?()
+        XCTAssertEqual(silence.schedules, silences + 1)
+        await session.submitCapture()
+        XCTAssertEqual(transport.sent.count, 2)
+    }
+
+    func testMuteCancelsOverlapCapture() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await startReply()
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        let cancels = speech.cancels
+        call.setMuted(true)
+        XCTAssertEqual(speech.cancels, cancels + 1)
+        XCTAssertEqual(session.state, .playing)
+        XCTAssertTrue(session.isMuted)
+        // The cancelled capture can't interrupt.
+        let stops = player.stops
+        speech.onSpeech?()
+        XCTAssertEqual(session.state, .playing)
+        XCTAssertEqual(player.stops, stops)
+    }
+
+    func testUnmuteDuringPlayingStartsOverlapCapture() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await startReply()
+        call.setMuted(true)
+        player.onStarted?()
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertEqual(speech.starts, 1)
+        call.setMuted(false)
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        XCTAssertEqual(session.state, .playing)
+        speech.onSpeech?()
+        XCTAssertEqual(session.state, .recording)
+    }
+
+    func testMuteWhileHoldingTextDiscardsItWhileReplyKeepsDraining() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await bargeIn()
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .waiting)
+        call.setMuted(true)
+        XCTAssertEqual(session.state, .ready)
+        pushReplyFrames(audio: 1, done: true)
+        try await waitUntil("frames consumed") { self.transport.frames.isEmpty }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(transport.sent.count, 1, "The held text was discarded")
+        XCTAssertNil(session.errorMessage)
+        XCTAssertEqual(transport.disconnects, 0)
+        XCTAssertEqual(session.state, .ready)
+    }
+
+    func testEndConversationDuringBargeInBeforeDoneDisconnects() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await bargeIn()
+        session.endConversation()
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(transport.disconnects, 1)
+    }
+
+    func testEndConversationDuringBargeInAfterDoneKeepsReady() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await bargeIn()
+        pushReplyFrames(audio: 1, done: true)
+        try await waitUntil("frames consumed") { self.transport.frames.isEmpty }
+        for _ in 0..<20 { await Task.yield() }
+        session.endConversation()
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(transport.disconnects, 0)
+    }
+
+    func testCaptureFailureDuringReplyBeforeDoneDisconnects() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await startReply()
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        speech.onFailure?()
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(transport.disconnects, 1)
+        XCTAssertNotNil(session.errorMessage)
+    }
+
+    func testCaptureFailureAfterBargeInBeforeDoneDisconnects() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await bargeIn()
+        speech.onFailure?()
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(transport.disconnects, 1)
+    }
+
+    func testStaleCallCallbacksAreIgnored() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        let oldID = call.id(0)
+        session.endConversation()
+
+        // A late callback while the next call is still starting.
+        call.holdStart = true
+        let starting = AsyncTestGate.Operation { await self.session.startConversation() }
+        defer { starting.cancel() }
+        try await call.events.wait(until: { self.call.pendingStart != nil }, named: "second call start held")
+        call.onEnded?(oldID, false)
+        XCTAssertTrue(session.isCallActive)
+        call.pendingStart?.resume()
+        call.pendingStart = nil
+        try await starting.join(named: "second call started")
+        XCTAssertEqual(session.state, .recording)
+
+        call.onMuteChanged?(oldID, true)
+        call.onEnded?(oldID, true)
+        call.onMuteChanged?(UUID(), true)
+        call.onEnded?(UUID(), false)
+        XCTAssertFalse(session.isMuted)
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertEqual(transport.disconnects, 0)
+
+        call.setMuted(true)
+        XCTAssertTrue(session.isMuted)
+        call.endFromSystem()
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(call.ends, [FakeCall.End(id: oldID, failed: false)])
+    }
+}
+
+private enum TestError: Error { case failed }
+
+/// Shared with other test files that need a call for Start.
+@MainActor
+final class FakeCall: ConversationCall {
+    struct End: Equatable {
+        let id: UUID
+        let failed: Bool
+    }
+    let events = AsyncTestGate()
+    var onEnded: ((UUID, Bool) -> Void)?
+    var onMuteChanged: ((UUID, Bool) -> Void)?
+    private(set) var starts: [UUID] = []
+    private(set) var ends: [End] = []
+    var startError: Error?
+    var holdStart = false
+    var onStart: (() -> Void)?
+    var pendingStart: CheckedContinuation<Void, Error>?
+    func start(id: UUID) async throws {
+        starts.append(id)
+        onStart?()
+        if let startError { throw startError }
+        if holdStart {
+            try await withCheckedThrowingContinuation {
+                pendingStart = $0
+                events.signal()
+            }
+        }
+    }
+    func end(id: UUID, failed: Bool) { ends.append(End(id: id, failed: failed)) }
+    /// The id of the nth call started, or a fresh id (that matches nothing) if there was none.
+    func id(_ index: Int) -> UUID { index < starts.count ? starts[index] : UUID() }
+    /// iOS ends the latest call (for example from the Phone UI or another call).
+    func endFromSystem(inBackground: Bool = false) {
+        guard let id = starts.last else { return }
+        onEnded?(id, inBackground)
+    }
+    func setMuted(_ muted: Bool) {
+        guard let id = starts.last else { return }
+        onMuteChanged?(id, muted)
+    }
+}
+
+@MainActor
+private final class FakeTransport: ConversationTransport {
+    var onDisconnect: (() -> Void)?
+    var connects = 0
+    var disconnects = 0
+    var url: URL?
+    var sent: [String] = []
+    var onSend: (() -> Void)?
+    var connectError: Error?
+    var sendError: Error?
+    var holdConnect = false
+    var onConnectHeld: (() -> Void)?
+    var pendingConnect: CheckedContinuation<Void, Never>?
+    func connect(to url: URL) async throws {
+        connects += 1
+        self.url = url
+        if let connectError { throw connectError }
+        if holdConnect {
+            guard !Task.isCancelled else { throw CancellationError() }
+            await withCheckedContinuation {
+                pendingConnect = $0
+                onConnectHeld?()
+            }
+        }
+    }
+    var frames: [URLSessionWebSocketTask.Message] = []
+    func receive() async throws -> URLSessionWebSocketTask.Message {
+        while true {
+            if !frames.isEmpty { return frames.removeFirst() }
+            try await Task.sleep(nanoseconds: 2_000_000)
+        }
+    }
+    func send(text: String) async throws {
+        if let sendError { throw sendError }
+        sent.append(text)
+        onSend?()
+    }
+    func disconnect() { disconnects += 1 }
+}
+
+@MainActor
+private final class FakeSpeech: SpeechCapture {
+    let events = AsyncTestGate()
+    var starts = 0
+    var cancels = 0
+    var text = "hello"
+    var startError: Error?
+    var finishError: Error?
+    var onFailure: (() -> Void)?
+    var holdStart = false
+    var holdFinish = false
+    var pendingStart: CheckedContinuation<Void, Never>?
+    var pendingFinish: CheckedContinuation<String, Never>?
+    var onSpeech: (() -> Void)?
+    func start(onSpeech: @escaping () -> Void, onFailure: @escaping () -> Void) async throws {
+        starts += 1
+        self.onSpeech = onSpeech
+        self.onFailure = onFailure
+        if let startError { throw startError }
+        guard !Task.isCancelled else { throw CancellationError() }
+        if holdStart {
+            await withCheckedContinuation {
+                pendingStart = $0
+                events.signal()
+            }
+        }
+        events.signal()
+    }
+    var finishes = 0
+    func finish() async throws -> String {
+        finishes += 1
+        if let finishError { throw finishError }
+        guard !Task.isCancelled else { throw CancellationError() }
+        if holdFinish {
+            return await withCheckedContinuation {
+                pendingFinish = $0
+                events.signal()
+            }
+        }
+        return text
+    }
+    func cancel() { cancels += 1 }
+}
+
+@MainActor
+private final class FakeTimer: CaptureTimer {
+    var seconds: TimeInterval?
+    var schedules = 0
+    var action: (() -> Void)?
+    func schedule(after seconds: TimeInterval, action: @escaping () -> Void) {
+        schedules += 1
+        self.seconds = seconds
+        self.action = action
+    }
+    func cancel() { action = nil }
+    func fire() {
+        let callback = action
+        action = nil
+        callback?()
+    }
+}
+
+@MainActor
+private final class FakePlayer: ConversationPlayer {
+    var stops = 0
+    var begins = 0
+    var enqueues = 0
+    var onStarted: (() -> Void)?
+    var holdEnd = false
+    var pendingEnd: CheckedContinuation<Void, Error>?
+    func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void) throws {
+        begins += 1
+        self.onStarted = onStarted
+    }
+    func enqueue(pcm: Data) throws { enqueues += 1 }
+    func endStream() async throws {
+        guard holdEnd else { return }
+        try await withCheckedThrowingContinuation { pendingEnd = $0 }
+    }
+    func drain() {
+        pendingEnd?.resume()
+        pendingEnd = nil
+    }
+    func stop() {
+        stops += 1
+        pendingEnd?.resume(throwing: CancellationError())
+        pendingEnd = nil
+    }
+}
