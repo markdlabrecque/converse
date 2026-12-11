@@ -22,7 +22,12 @@ final class CallKitCall: NSObject, ConversationCall, CXProviderDelegate {
     private var activation: CheckedContinuation<Void, Error>?
     private var activationDeadline: Task<Void, Never>?
 
-    private enum CallError: Error { case notActivated, ended }
+    /// Logged by domain and code, so a timeout is told apart from a CallKit refusal.
+    private enum CallError: Int, CustomNSError {
+        case notActivated = 1, ended = 2
+        static var errorDomain: String { "Convoke.CallKitCall" }
+        var errorCode: Int { rawValue }
+    }
 
     override init() {
         let configuration = CXProviderConfiguration()

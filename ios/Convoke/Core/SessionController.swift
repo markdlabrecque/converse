@@ -287,7 +287,9 @@ public final class SessionController: ObservableObject {
             // Refused or not started in time. The connection stays as it was.
             if callID == id {
                 callID = nil
-                log("Call did not start")
+                // Only the error's domain and code: never its description or user info.
+                let failure = error as NSError
+                log("Call did not start: \(failure.domain) code \(failure.code)")
                 errorMessage = "iOS did not start the call. End any other call and try again."
             }
             return
