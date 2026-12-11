@@ -141,6 +141,7 @@ The controller rules are covered by tests with a fake call. The CallKit adapter 
 | End from the Dynamic Island | End the call from the Dynamic Island with Convoke in another app: the conversation ends and Convoke disconnects | Pending |
 | Headset button | Press the headset's call button during a conversation: the call and conversation end | Pending |
 | Mute and unmute | Mute while speaking: nothing is sent and status reads Muted. A reply already under way still plays. Unmute: listening resumes | Pending |
+| Rapid mute and unmute | Right after a call connects, and again after switching audio route, mute and unmute ten times quickly: no crash; listening resumes or a visible error ends the conversation | Pending |
 | Background and lock turns continue | Switch to another app, then lock the phone: complete at least two turns each way without touching the phone | Pending |
 | Refused call | Start while another call is active (or one is refused): an error appears, nothing is captured, the connection stays as it was | Pending |
 | Incoming phone call ends it | Receive a real phone call during a conversation and answer it: the Convoke call and conversation end; no capture continues | Pending |

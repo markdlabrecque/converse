@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import ConvokeCore
 
@@ -167,6 +168,30 @@ final class AppleSpeechCaptureTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? SpeechCaptureError, .unavailable)
         }
+    }
+
+    func testTapFormatUsesMatchingHardwareFormat() {
+        let hw = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        let reported = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        XCTAssertEqual(AppleSpeechCapture.tapFormat(reported: reported, hardware: hw), .use(hw))
+    }
+
+    func testTapFormatRebuildsOnSampleRateMismatch() {
+        let hw = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
+        let reported = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        XCTAssertEqual(AppleSpeechCapture.tapFormat(reported: reported, hardware: hw), .rebuild)
+    }
+
+    func testTapFormatRebuildsOnChannelMismatch() {
+        let hw = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        let reported = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+        XCTAssertEqual(AppleSpeechCapture.tapFormat(reported: reported, hardware: hw), .rebuild)
+    }
+
+    func testTapFormatFailsOnInvalidHardwareFormat() throws {
+        let hw = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 0, channels: 1))
+        let reported = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        XCTAssertEqual(AppleSpeechCapture.tapFormat(reported: reported, hardware: hw), .fail)
     }
 
     func testCompletionBeforeFinishingReportsFailureOnce() {
