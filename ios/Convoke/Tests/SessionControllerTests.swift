@@ -1122,7 +1122,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(transport.disconnects, 0)
     }
 
-    // MARK: Overlap capture during replies (#114 prototype)
+    // MARK: Overlap capture during replies (#114)
 
     private func waitUntil(_ named: String, _ condition: @escaping () -> Bool) async throws {
         for _ in 0..<500 {
@@ -1168,7 +1168,22 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(speech.starts, 1)
     }
 
-    func testSpeechDuringReplyOnlyLogs() async throws {
+    /// Plays the first chunk, waits for the overlap capture, then speaks over the reply.
+    private func bargeIn(done: Bool = false) async throws {
+        try await startReply(done: done)
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        speech.onSpeech?()
+    }
+
+    private func pushReplyFrames(audio: Int = 0, done: Bool = false) {
+        for i in 0..<audio {
+            transport.frames.append(.string(#"{"type":"agent.audio","sequence":\#(i + 1),"data":"AAA="}"#))
+        }
+        if done { transport.frames.append(.string(#"{"type":"agent.done","chunks":\#(audio + 1)}"#)) }
+    }
+
+    func testSpeechDuringReplyStopsPlayerAndStartsListening() async throws {
         makeSession()
         await connect()
         await session.startConversation()
@@ -1176,20 +1191,81 @@ final class SessionControllerTests: XCTestCase {
         player.onStarted?()
         try await waitUntil("overlap capture") { self.speech.starts == 2 }
         let stops = player.stops
-        let sent = transport.sent.count
-        let schedules = silence.schedules
-        let timerSchedules = timer.schedules
+        let silences = silence.schedules
+        let limits = timer.schedules
         speech.onSpeech?()
-        XCTAssertEqual(logs.filter { $0 == "Speech during reply" }.count, 1)
-        XCTAssertEqual(session.state, .playing)
-        XCTAssertEqual(player.stops, stops)
-        XCTAssertEqual(transport.sent.count, sent)
-        XCTAssertEqual(silence.schedules, schedules)
-        XCTAssertEqual(timer.schedules, timerSchedules)
+        XCTAssertEqual(player.stops, stops + 1)
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertEqual(session.statusText, "Listening")
+        XCTAssertEqual(silence.schedules, silences + 1)
+        XCTAssertEqual(timer.schedules, limits + 1)
+        XCTAssertEqual(timer.seconds, SessionController.captureLimitSeconds)
+        XCTAssertEqual(transport.sent.count, 1)
         XCTAssertNil(session.errorMessage)
+        XCTAssertTrue(logs.isEmpty)
     }
 
-    func testDrainCancelsOverlapCaptureAndNextTurnStarts() async throws {
+    func testInterruptedReplyDropsAudioAndDoneClearsIt() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await bargeIn()
+        let stops = player.stops
+        pushReplyFrames(audio: 2, done: true)
+        try await waitUntil("done clears reply") { self.player.stops > stops }
+        XCTAssertEqual(player.enqueues, 1, "Only the chunk played before barge-in")
+        XCTAssertEqual(player.begins, 1)
+        XCTAssertEqual(transport.sent.count, 1)
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertNil(session.errorMessage)
+        XCTAssertEqual(transport.disconnects, 0)
+    }
+
+    func testInterruptedReplyStillValidatesFrames() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await bargeIn()
+        transport.frames.append(.string(#"{"type":"agent.audio","sequence":5,"data":"AAA="}"#))
+        try await waitUntil("invalid frame disconnects") { self.session.state == .disconnected }
+        XCTAssertNotNil(session.errorMessage)
+    }
+
+    func testTranscriptBeforeDoneIsHeldAndSentOnceWhenDoneArrives() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.text = "next question"
+        try await bargeIn()
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .waiting)
+        XCTAssertEqual(transport.sent.count, 1)
+        pushReplyFrames(audio: 1, done: true)
+        try await waitUntil("held text sent") { self.transport.sent.count == 2 }
+        let frame = try XCTUnwrap(transport.sent.last)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: String])
+        XCTAssertEqual(json, ["type": "user.text", "text": "next question"])
+        XCTAssertEqual(session.state, .waiting)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(transport.sent.count, 2)
+        XCTAssertEqual(transport.disconnects, 0)
+    }
+
+    func testTranscriptAfterDoneIsSentAtOnce() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.text = "next question"
+        try await bargeIn()
+        pushReplyFrames(audio: 1, done: true)
+        try await waitUntil("frames consumed") { self.transport.frames.isEmpty }
+        for _ in 0..<20 { await Task.yield() }
+        await session.submitCapture()
+        XCTAssertEqual(transport.sent.count, 2)
+        XCTAssertEqual(session.state, .waiting)
+    }
+
+    func testBargeInAfterReplyFullyArrivedSendsAtOnce() async throws {
         makeSession()
         await connect()
         player.holdEnd = true
@@ -1197,15 +1273,49 @@ final class SessionControllerTests: XCTestCase {
         try await startReply(done: true)
         player.onStarted?()
         try await waitUntil("overlap capture") { self.speech.starts == 2 }
-        let cancels = speech.cancels
         try await waitUntil("end stream pending") { self.player.pendingEnd != nil }
-        player.drain()
-        try await waitUntil("next turn") { self.speech.starts == 3 }
-        XCTAssertGreaterThan(speech.cancels, cancels)
-        XCTAssertEqual(session.state, .recording)
-        // The old overlap callback is stale and must not log.
         speech.onSpeech?()
-        XCTAssertTrue(logs.filter { $0 == "Speech during reply" }.isEmpty)
+        XCTAssertEqual(session.state, .recording)
+        await session.submitCapture()
+        XCTAssertEqual(transport.sent.count, 2)
+        XCTAssertEqual(session.state, .waiting)
+    }
+
+    func testEmptyTranscriptAfterBargeInSendsNothingAndKeepsListening() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await bargeIn()
+        speech.text = "  "
+        await session.submitCapture()
+        XCTAssertEqual(transport.sent.count, 1)
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertEqual(speech.starts, 3)
+    }
+
+    func testDrainWithoutBargeInTurnsOverlapCaptureIntoNextTurn() async throws {
+        makeSession()
+        await connect()
+        player.holdEnd = true
+        await session.startConversation()
+        try await startReply(done: true)
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        try await waitUntil("end stream pending") { self.player.pendingEnd != nil }
+        let cancels = speech.cancels
+        let limits = timer.schedules
+        player.drain()
+        try await waitUntil("next turn") { self.session.state == .recording }
+        XCTAssertEqual(speech.starts, 2, "No restart")
+        XCTAssertEqual(speech.cancels, cancels)
+        XCTAssertEqual(timer.schedules, limits + 1)
+        XCTAssertEqual(session.statusText, "Listening")
+        // The handed-over capture reacts to speech like any turn.
+        let silences = silence.schedules
+        speech.onSpeech?()
+        XCTAssertEqual(silence.schedules, silences + 1)
+        await session.submitCapture()
+        XCTAssertEqual(transport.sent.count, 2)
     }
 
     func testMuteCancelsOverlapCapture() async throws {
@@ -1220,6 +1330,91 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(speech.cancels, cancels + 1)
         XCTAssertEqual(session.state, .playing)
         XCTAssertTrue(session.isMuted)
+        // The cancelled capture can't interrupt.
+        let stops = player.stops
+        speech.onSpeech?()
+        XCTAssertEqual(session.state, .playing)
+        XCTAssertEqual(player.stops, stops)
+    }
+
+    func testUnmuteDuringPlayingStartsOverlapCapture() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await startReply()
+        call.setMuted(true)
+        player.onStarted?()
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertEqual(speech.starts, 1)
+        call.setMuted(false)
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        XCTAssertEqual(session.state, .playing)
+        speech.onSpeech?()
+        XCTAssertEqual(session.state, .recording)
+    }
+
+    func testMuteWhileHoldingTextDiscardsItWhileReplyKeepsDraining() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await bargeIn()
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .waiting)
+        call.setMuted(true)
+        XCTAssertEqual(session.state, .ready)
+        pushReplyFrames(audio: 1, done: true)
+        try await waitUntil("frames consumed") { self.transport.frames.isEmpty }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(transport.sent.count, 1, "The held text was discarded")
+        XCTAssertNil(session.errorMessage)
+        XCTAssertEqual(transport.disconnects, 0)
+        XCTAssertEqual(session.state, .ready)
+    }
+
+    func testEndConversationDuringBargeInBeforeDoneDisconnects() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await bargeIn()
+        session.endConversation()
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(transport.disconnects, 1)
+    }
+
+    func testEndConversationDuringBargeInAfterDoneKeepsReady() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await bargeIn()
+        pushReplyFrames(audio: 1, done: true)
+        try await waitUntil("frames consumed") { self.transport.frames.isEmpty }
+        for _ in 0..<20 { await Task.yield() }
+        session.endConversation()
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(transport.disconnects, 0)
+    }
+
+    func testCaptureFailureDuringReplyBeforeDoneDisconnects() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await startReply()
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        speech.onFailure?()
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(transport.disconnects, 1)
+        XCTAssertNotNil(session.errorMessage)
+    }
+
+    func testCaptureFailureAfterBargeInBeforeDoneDisconnects() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await bargeIn()
+        speech.onFailure?()
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(transport.disconnects, 1)
     }
 
     func testStaleCallCallbacksAreIgnored() async throws {
@@ -1406,13 +1601,16 @@ private final class FakeTimer: CaptureTimer {
 @MainActor
 private final class FakePlayer: ConversationPlayer {
     var stops = 0
+    var begins = 0
+    var enqueues = 0
     var onStarted: (() -> Void)?
     var holdEnd = false
     var pendingEnd: CheckedContinuation<Void, Error>?
     func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void) throws {
+        begins += 1
         self.onStarted = onStarted
     }
-    func enqueue(pcm: Data) throws {}
+    func enqueue(pcm: Data) throws { enqueues += 1 }
     func endStream() async throws {
         guard holdEnd else { return }
         try await withCheckedThrowingContinuation { pendingEnd = $0 }

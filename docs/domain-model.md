@@ -85,7 +85,7 @@ While listening, recognition produces provisional text and committed segments. C
 
 A silent capture attempt or an empty finalized transcript produces no submitted turn. An oversized utterance is rejected locally rather than sent as a partial contribution. Capture timing, size limits and error messages are specified in [the iPhone guide](../ios/Convoke/README.md), not in the glossary.
 
-After a valid utterance is submitted, Convoke keeps the microphone off while waiting for and playing the reply. Turns are sequential. The user cannot interrupt a reply by speaking over it; barge-in is not part of the current model.
+After a valid utterance is submitted, Convoke keeps the microphone off while waiting for the reply. Once the reply starts playing, listening starts again with echo cancellation. The first recognized words stop playback and become the next utterance (barge-in). The protocol cannot cancel a turn, so the rest of an interrupted reply is received and discarded, and the new utterance is sent only after the server finishes it. If the reply finishes playing with no barge-in, the listening already running becomes the next turn. Speaking while Waiting does nothing.
 
 A turn can finish successfully, fail or be stopped. Stopping playback is not successful completion of that turn, even if the entire reply has already arrived.
 
@@ -132,7 +132,9 @@ These are model expectations and code-derived behavior, not a new record of exec
 | The user stops while listening, then starts again | The first conversation ends and another begins in the same session; available history is retained |
 | The user stops after validated delivery but before playback drains | The conversation ends and the turn is stopped, not successfully completed; the session and reply text in history can remain |
 | The user stops during playback while the reply is still arriving | The conversation and session end because unfinished delivery cannot be cancelled independently |
-| The audio queue runs dry before delivery completes | The turn is still in progress; the microphone stays off and later audio continues the same reply |
+| The audio queue runs dry before delivery completes | The turn is still in progress; no new turn starts and later audio continues the same reply |
+| The user speaks over a reply that has finished arriving | Playback stops; the speech is the next utterance and is sent when finalized |
+| The user speaks over a reply that is still arriving | Playback stops; the rest of the reply is discarded; the utterance is held until delivery completes, then sent; the session stays connected. The protocol still cannot cancel a turn |
 | Permission or recognition preparation fails before submission | The conversation stops without a submitted turn; an otherwise open session can remain ready |
 | A final transcript contains a recognition mistake | It is still finalized text; finalization is not a guarantee of linguistic accuracy |
 | The server or audio source fails after some speech was delivered | The turn fails; partial speech is not successful completion and no automatic voice fallback is allowed |

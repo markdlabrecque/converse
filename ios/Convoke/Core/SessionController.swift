@@ -128,8 +128,12 @@ public final class SessionController: ObservableObject {
         var playerBegun = false
         var networkFinished = false
         var playerDrained = false
+        /// The user spoke over it: its audio is dropped and nothing new is sent until it finishes arriving.
+        var interrupted = false
     }
     private var reply: Reply?
+    /// A finalized transcript waiting for the interrupted reply's `agent.done`.
+    private var heldText: String?
 
     public init(defaults: UserDefaults = .standard, transport: ConversationTransport,
                 recognition: SpeechCapture, timer: CaptureTimer, silenceTimer: CaptureTimer,
@@ -220,6 +224,7 @@ public final class SessionController: ObservableObject {
         connectionID = UUID()
         transport.onDisconnect = nil
         overlapCaptureID = nil
+        heldText = nil
         captureID = nil
         isFinalizing = false
         isPreparing = false
@@ -326,6 +331,12 @@ public final class SessionController: ObservableObject {
         isMuted = muted
         if muted {
             cancelOverlapCapture()
+            // Discard a transcript held for an interrupted reply. The reply keeps draining.
+            if heldText != nil {
+                heldText = nil
+                state = .ready
+                return
+            }
             // Discard the turn, including preparation and finalization. Nothing is sent.
             guard state == .recording else { return }
             captureID = nil
@@ -342,8 +353,8 @@ public final class SessionController: ObservableObject {
         }
     }
 
-    /// Prototype: listens during a reply only to log that speech was heard. Never
-    /// changes state, stops playback, schedules timers or sends anything.
+    /// Listens during a reply. The first recognized words interrupt it (`bargeIn`).
+    /// Until then it changes no state, schedules no timers and sends nothing.
     private func startOverlapCapture() async {
         guard isConversationActive, !isMuted, state == .playing, captureID == nil else { return }
         let id = UUID()
@@ -353,17 +364,47 @@ public final class SessionController: ObservableObject {
             try await recognition.start(onSpeech: { [weak self] in
                 guard let self else { return }
                 if self.overlapCaptureID == id {
-                    self.log("Speech during reply")
+                    self.bargeIn(capture: id)
                 } else if self.captureID == id {
                     self.speechDetected(capture: id)
                 }
             }, onFailure: { [weak self] in
                 guard let self, self.captureID == id else { return }
-                self.captureFailedDuringReply(nil)
+                self.captureFailed(nil)
             })
         } catch {
             guard captureID == id else { return }
-            captureFailedDuringReply(error)
+            captureFailed(error)
+        }
+    }
+
+    /// The user spoke over the reply: stop playing it and make the capture the next turn.
+    private func bargeIn(capture id: UUID) {
+        guard state == .playing, overlapCaptureID == id, let current = reply else { return }
+        overlapCaptureID = nil
+        reply?.interrupted = true
+        if current.networkFinished {
+            // Nothing more will arrive.
+            clearReply()
+        } else {
+            let pending = playback
+            playback = nil
+            pending?.cancel()
+            player.stop()
+        }
+        state = .recording
+        isFinalizing = false
+        isPreparing = false
+        scheduleCaptureLimit(capture: id)
+        speechDetected(capture: id)
+    }
+
+    private func scheduleCaptureLimit(capture id: UUID) {
+        timer.schedule(after: Self.captureLimitSeconds) { [weak self] in
+            Task { @MainActor in
+                guard let self, self.captureID == id else { return }
+                await self.submitCapture()
+            }
         }
     }
 
@@ -372,16 +413,6 @@ public final class SessionController: ObservableObject {
         captureID = nil
         overlapCaptureID = nil
         recognition.cancel()
-    }
-
-    private func captureFailedDuringReply(_ error: Error?) {
-        overlapCaptureID = nil
-        captureFailed(error)
-        if let reply, !reply.networkFinished {
-            disconnect(failed: true)
-        } else {
-            clearReply()
-        }
     }
 
     /// Ends the conversation. Capture and playback are cancelled. The
@@ -393,6 +424,7 @@ public final class SessionController: ObservableObject {
         guard isConversationActive else { return }
         isConversationActive = false
         cancelOverlapCapture()
+        heldText = nil
         if let reply, !reply.networkFinished {
             disconnect()
             return
@@ -428,12 +460,7 @@ public final class SessionController: ObservableObject {
             guard captureID == id else { return }
             isFinalizing = false
             isPreparing = false
-            timer.schedule(after: Self.captureLimitSeconds) { [weak self] in
-                Task { @MainActor in
-                    guard let self, self.captureID == id else { return }
-                    await self.submitCapture()
-                }
-            }
+            scheduleCaptureLimit(capture: id)
         } catch {
             guard captureID == id else { return }
             captureFailed(error)
@@ -459,12 +486,20 @@ public final class SessionController: ObservableObject {
         endCall(failed: true)
         isConversationActive = false
         captureID = nil
+        overlapCaptureID = nil
+        heldText = nil
         isFinalizing = false
         isPreparing = false
         timer.cancel()
         silenceTimer.cancel()
         recognition.cancel()
         state = .ready
+        // A reply still arriving can't be cancelled: close the connection.
+        if let reply, !reply.networkFinished {
+            disconnect(failed: true)
+        } else {
+            clearReply()
+        }
     }
 
     private func resumeListeningIfActive() async {
@@ -501,6 +536,16 @@ public final class SessionController: ObservableObject {
             await resumeListeningIfActive()
             return
         }
+        // An interrupted reply is still arriving: the server would close the socket on a new turn.
+        if let current = reply, current.interrupted, !current.networkFinished {
+            heldText = text
+            state = .waiting
+            return
+        }
+        await send(text)
+    }
+
+    private func send(_ text: String) async {
         struct UserText: Encodable {
             let type = "user.text"
             let text: String
@@ -536,7 +581,7 @@ public final class SessionController: ObservableObject {
                     guard let self, self.connectionID == connection, !Task.isCancelled else { return }
                     // Frames are valid while waiting for the reply and while it is still arriving.
                     guard let reply = self.reply, !reply.networkFinished,
-                          self.state == .waiting || self.state == .playing else {
+                          reply.interrupted || self.state == .waiting || self.state == .playing else {
                         throw ResponseError.invalid
                     }
                     let id = reply.id
@@ -544,6 +589,8 @@ public final class SessionController: ObservableObject {
                     case .text:
                         break
                     case .audio(let pcm):
+                        // The user spoke over this reply: validated above, never played.
+                        if reply.interrupted { break }
                         // The first chunk prepares the player. Its start callback marks Playing.
                         do {
                             if !reply.playerBegun {
@@ -567,6 +614,11 @@ public final class SessionController: ObservableObject {
                             return
                         }
                     case .done:
+                        if reply.interrupted {
+                            self.reply?.networkFinished = true
+                            await self.interruptedReplyFinished()
+                            break
+                        }
                         guard reply.playerBegun else { throw ResponseError.invalid }
                         self.reply?.networkFinished = true
                         self.finishPlayback(connection: connection, reply: id)
@@ -591,6 +643,14 @@ public final class SessionController: ObservableObject {
         player.stop()
     }
 
+    private func interruptedReplyFinished() async {
+        clearReply()
+        if let text = heldText {
+            heldText = nil
+            await send(text)
+        }
+    }
+
     private func playbackFailed() {
         log("Audio playback failed")
         errorMessage = "Audio playback failed."
@@ -609,8 +669,14 @@ public final class SessionController: ObservableObject {
                 self.reply?.playerDrained = true
                 guard self.reply?.networkFinished == true, self.reply?.playerDrained == true else { return }
                 self.playback = nil
-                self.cancelOverlapCapture()
                 self.clearReply()
+                if let capture = self.overlapCaptureID, capture == self.captureID {
+                    // The listening already running becomes the next turn, without a restart.
+                    self.overlapCaptureID = nil
+                    self.state = .recording
+                    self.scheduleCaptureLimit(capture: capture)
+                    return
+                }
                 self.state = .ready
                 // Automatic listening: resume right after the complete reply.
                 await self.resumeListeningIfActive()
