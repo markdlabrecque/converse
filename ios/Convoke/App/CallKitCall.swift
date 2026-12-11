@@ -22,7 +22,7 @@ final class CallKitCall: NSObject, ConversationCall, CXProviderDelegate {
     private var audioActive = false
     private var activation: CheckedContinuation<Void, Error>?
     private var activationDeadline: Task<Void, Never>?
-    /// Spike (#112): lock-screen and Dynamic Island controls for the current call.
+    /// Lock-screen and Dynamic Island controls for the current call.
     private var activity: Activity<ConvokeCallAttributes>?
 
     /// Logged by domain and code, so a timeout is told apart from a CallKit refusal.
@@ -138,7 +138,7 @@ final class CallKitCall: NSObject, ConversationCall, CXProviderDelegate {
         startActivity()
     }
 
-    // MARK: Live Activity (spike, #112)
+    // MARK: Live Activity
 
     private func startActivity() {
         endActivity()
