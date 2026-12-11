@@ -123,7 +123,7 @@ These are model expectations and code-derived behavior, not a new record of exec
 
 | Scenario | Interpretation |
 | --- | --- |
-| The user ends the call from the lock screen while listening | The conversation ends; Convoke was in the background, so the session ends too |
+| The user ends the call with the headset button while the phone is locked and listening | The conversation ends; Convoke was in the background, so the session ends too |
 | The user mutes while speaking, then unmutes | The utterance in progress is discarded and nothing is submitted; listening resumes in the same conversation after unmuting |
 | The user switches apps during a conversation | The conversation and its call continue; turns keep running in the background |
 | The user connects and waits without starting | A session exists, but there is no active conversation and no microphone capture |

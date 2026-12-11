@@ -137,7 +137,7 @@ The controller rules are covered by tests with a fake call. The CallKit adapter 
 | Check | Expected outcome | Result |
 | --- | --- | --- |
 | Call UI on Start | Tap Start conversation: iOS shows a call named Convoke (status bar or Dynamic Island) and listening starts after it connects | Pending |
-| End from the lock screen | Lock the phone during a conversation, then End the call from the lock screen: the conversation ends and Convoke disconnects; no further capture | Pending |
+| End from the lock screen | Lock the phone during a conversation, then End the call from the lock screen: the conversation ends and Convoke disconnects; no further capture | Waived by owner, December 10, 2026: the lock screen shows only a call indicator, and tapping or long-pressing it unlocks into Convoke. iOS offers no lock-screen End for an app-started call. Ending without opening Convoke is covered by the Dynamic Island and headset button rows |
 | End from the Dynamic Island | End the call from the Dynamic Island with Convoke in another app: the conversation ends and Convoke disconnects | Pending |
 | Headset button | Press the headset's call button during a conversation: the call and conversation end | Pending |
 | Mute and unmute | Mute while speaking: nothing is sent and status reads Muted. A reply already under way still plays. Unmute: listening resumes | Pending |
