@@ -188,12 +188,10 @@ final class AppleSpeechCaptureTests: XCTestCase {
         XCTAssertEqual(AppleSpeechCapture.tapFormat(reported: reported, hardware: hw), .rebuild)
     }
 
-    func testTapFormatFailsOnInvalidHardwareFormat() {
-        let hw = AVAudioFormat(standardFormatWithSampleRate: 0, channels: 1)
+    func testTapFormatFailsOnInvalidHardwareFormat() throws {
+        let hw = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 0, channels: 1))
         let reported = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
-        if let hw {
-            XCTAssertEqual(AppleSpeechCapture.tapFormat(reported: reported, hardware: hw), .fail)
-        }
+        XCTAssertEqual(AppleSpeechCapture.tapFormat(reported: reported, hardware: hw), .fail)
     }
 
     func testCompletionBeforeFinishingReportsFailureOnce() {

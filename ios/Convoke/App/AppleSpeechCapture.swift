@@ -173,6 +173,7 @@ final class AppleSpeechCapture: SpeechCapture {
         if let format = analyzerFormat, let continuation = inputContinuation {
             do {
                 try installTapAndStart(analyzerFormat: format, continuation: continuation)
+                isCapturing = true
                 return
             } catch {}
         }
