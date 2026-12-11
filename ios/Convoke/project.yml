@@ -21,6 +21,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.convoke.app
+        # Device signing team, previously set only in the generated project (b3ced8f).
+        DEVELOPMENT_TEAM: QS946Z5WWB
         TARGETED_DEVICE_FAMILY: "1"
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
@@ -32,7 +34,9 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         # Capture and playback continue in the background while a call is active.
-        UIBackgroundModes: [audio]
+        # CallKit refuses every call transaction as unentitled
+        # (CXErrorCodeRequestTransactionError 1) unless the app declares voip.
+        UIBackgroundModes: [audio, voip]
         NSMicrophoneUsageDescription: Convoke records speech to send your recognized words to your configured server.
         NSLocalNetworkUsageDescription: Convoke connects to your development server on your Mac.
         NSAppTransportSecurity:

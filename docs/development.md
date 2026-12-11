@@ -130,7 +130,7 @@ Record date, tested SHA and dirty-tree state, Mac/macOS/Xcode, iPhone/iOS, agent
 
 ### Call checklist (#107)
 
-Each conversation is carried by one outgoing CallKit call named Convoke ([#107](https://github.com/markdlabrecque/convoke/issues/107)). The call owns the audio session, the app declares the `audio` background mode, and turns continue in the background and on the lock screen. Ending the call ends the conversation (and disconnects if Convoke is in the background); Mute discards the utterance in progress and keeps listening off until unmuted. See [Calls](../ios/Convoke/README.md#calls) for details.
+Each conversation is carried by one outgoing CallKit call named Convoke ([#107](https://github.com/markdlabrecque/convoke/issues/107)). The call owns the audio session, the app declares the `audio` and `voip` background modes (without `voip`, CallKit refuses every call as unentitled), and turns continue in the background and on the lock screen. Ending the call ends the conversation (and disconnects if Convoke is in the background); Mute discards the utterance in progress and keeps listening off until unmuted. See [Calls](../ios/Convoke/README.md#calls) for details.
 
 The controller rules are covered by tests with a fake call. The CallKit adapter has no automated test, and nothing below has been run on a physical iPhone. Run on a signed development build against the Mac server and record date, SHA, iPhone/iOS and who observed each result. Only the owner changes a row from Pending.
 

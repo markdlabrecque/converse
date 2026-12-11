@@ -7,15 +7,15 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		4A0000000000000000000107 /* CallKitCall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A0000000000000000000108 /* CallKitCall.swift */; };
-		490000000000000000000001 /* AsyncTestGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 490000000000000000000002 /* AsyncTestGate.swift */; };
-		270000000000000000000001 /* PCMPlaybackQueueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 270000000000000000000003 /* PCMPlaybackQueueTests.swift */; };
+		13CEA8DA643BABFFA7D9FD01 /* CallKitCall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88B33E59C7D8BAB515F319F2 /* CallKitCall.swift */; };
 		1632E0290685942727914045 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B77F435D330DE97F5876C5F2 /* ContentView.swift */; };
 		1F775CB806E9D8B434169C5B /* StartConversationIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB87B69520CBB04FE81355B4 /* StartConversationIntent.swift */; };
 		1F9AC89823D0577DF44184FD /* ConvokeCore in Frameworks */ = {isa = PBXBuildFile; productRef = A29C095BDAEE7737F5B9CE22 /* ConvokeCore */; };
 		1FA96896D09265E4EBCEBD0F /* ConvokeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DADDCA74806C565F57E85F56 /* ConvokeApp.swift */; };
 		2098D0A9F7BA11A88742CA66 /* PCMPlayerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EBFDE2409AE1BB28823E1E /* PCMPlayerTests.swift */; };
+		242E1C967A8FD404892167DC /* PCMPlaybackQueueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D46F46CC1143584D82B92F4 /* PCMPlaybackQueueTests.swift */; };
 		3357818475188EE658978F4E /* ConvokeCore in Frameworks */ = {isa = PBXBuildFile; productRef = DA7D0C80FE8ED61B34CB0B06 /* ConvokeCore */; };
+		3DCE7E320682456599BECD03 /* AsyncTestGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = D16877306212454CEC079FA2 /* AsyncTestGate.swift */; };
 		577E7405683DDAA5A42637EC /* ResponseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 758274A0AF59EC9DBBC58744 /* ResponseTests.swift */; };
 		6D78E1853DD6113B331AB87E /* PCMPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 896C062D66ACDD5425BF3C1F /* PCMPlayer.swift */; };
 		6E2D94879CD9DEB2DAC82AA2 /* WebSocketTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45726E1FA39D1B3A354B974E /* WebSocketTransport.swift */; };
@@ -29,9 +29,6 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		4A0000000000000000000108 /* CallKitCall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallKitCall.swift; sourceTree = "<group>"; };
-		490000000000000000000002 /* AsyncTestGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AsyncTestGate.swift; sourceTree = "<group>"; };
-		270000000000000000000003 /* PCMPlaybackQueueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCMPlaybackQueueTests.swift; sourceTree = "<group>"; };
 		00099C33E2C80F9572039C1B /* WebSocketTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebSocketTransportTests.swift; sourceTree = "<group>"; };
 		0C6AC76E6E34020C00597677 /* AppleSpeechCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSpeechCapture.swift; sourceTree = "<group>"; };
 		1D751A68C95DFEC14B615AAF /* Convoke */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Convoke; path = .; sourceTree = SOURCE_ROOT; };
@@ -40,11 +37,14 @@
 		45726E1FA39D1B3A354B974E /* WebSocketTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebSocketTransport.swift; sourceTree = "<group>"; };
 		483980FCE3A193B28987666C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		758274A0AF59EC9DBBC58744 /* ResponseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResponseTests.swift; sourceTree = "<group>"; };
+		88B33E59C7D8BAB515F319F2 /* CallKitCall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallKitCall.swift; sourceTree = "<group>"; };
 		896C062D66ACDD5425BF3C1F /* PCMPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCMPlayer.swift; sourceTree = "<group>"; };
-		AA3B63EF4D8689E79B81B6A0 /* ConvokeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ConvokeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		8D46F46CC1143584D82B92F4 /* PCMPlaybackQueueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCMPlaybackQueueTests.swift; sourceTree = "<group>"; };
+		AA3B63EF4D8689E79B81B6A0 /* ConvokeTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = ConvokeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B77F435D330DE97F5876C5F2 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		B9EBFDE2409AE1BB28823E1E /* PCMPlayerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCMPlayerTests.swift; sourceTree = "<group>"; };
-		CF38E86B25A84937D9225947 /* Convoke.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Convoke.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		CF38E86B25A84937D9225947 /* Convoke.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Convoke.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D16877306212454CEC079FA2 /* AsyncTestGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AsyncTestGate.swift; sourceTree = "<group>"; };
 		DADDCA74806C565F57E85F56 /* ConvokeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConvokeApp.swift; sourceTree = "<group>"; };
 		DB87B69520CBB04FE81355B4 /* StartConversationIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartConversationIntent.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -81,10 +81,10 @@
 		423D3B2732767DCD1391C081 /* Tests */ = {
 			isa = PBXGroup;
 			children = (
-				490000000000000000000002 /* AsyncTestGate.swift */,
 				28F96532CCE73057002F3793 /* AppleSpeechCaptureTests.swift */,
+				D16877306212454CEC079FA2 /* AsyncTestGate.swift */,
+				8D46F46CC1143584D82B92F4 /* PCMPlaybackQueueTests.swift */,
 				B9EBFDE2409AE1BB28823E1E /* PCMPlayerTests.swift */,
-				270000000000000000000003 /* PCMPlaybackQueueTests.swift */,
 				758274A0AF59EC9DBBC58744 /* ResponseTests.swift */,
 				20BC25A36703BAE5B071560C /* SessionControllerTests.swift */,
 				00099C33E2C80F9572039C1B /* WebSocketTransportTests.swift */,
@@ -114,7 +114,7 @@
 			isa = PBXGroup;
 			children = (
 				0C6AC76E6E34020C00597677 /* AppleSpeechCapture.swift */,
-				4A0000000000000000000108 /* CallKitCall.swift */,
+				88B33E59C7D8BAB515F319F2 /* CallKitCall.swift */,
 				B77F435D330DE97F5876C5F2 /* ContentView.swift */,
 				DADDCA74806C565F57E85F56 /* ConvokeApp.swift */,
 				483980FCE3A193B28987666C /* Info.plist */,
@@ -173,13 +173,14 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 2720;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					2745A53878C62E8598478608 = {
 						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
 					F2ADD38AEC98AF995F1E6067 = {
+						DevelopmentTeam = QS946Z5WWB;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -213,7 +214,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				96A9769052F546BEA9B8CD8E /* AppleSpeechCapture.swift in Sources */,
-				4A0000000000000000000107 /* CallKitCall.swift in Sources */,
+				13CEA8DA643BABFFA7D9FD01 /* CallKitCall.swift in Sources */,
 				1632E0290685942727914045 /* ContentView.swift in Sources */,
 				1FA96896D09265E4EBCEBD0F /* ConvokeApp.swift in Sources */,
 				6D78E1853DD6113B331AB87E /* PCMPlayer.swift in Sources */,
@@ -227,11 +228,11 @@
 			buildActionMask = 2147483647;
 			files = (
 				D285C84853D92A5A0523D6BB /* AppleSpeechCapture.swift in Sources */,
-				490000000000000000000001 /* AsyncTestGate.swift in Sources */,
 				9B389F0F4C4EDCE35BC3CBA3 /* AppleSpeechCaptureTests.swift in Sources */,
+				3DCE7E320682456599BECD03 /* AsyncTestGate.swift in Sources */,
+				242E1C967A8FD404892167DC /* PCMPlaybackQueueTests.swift in Sources */,
 				7D2E78EDC0536BBE49E72021 /* PCMPlayer.swift in Sources */,
 				2098D0A9F7BA11A88742CA66 /* PCMPlayerTests.swift in Sources */,
-				270000000000000000000001 /* PCMPlaybackQueueTests.swift in Sources */,
 				577E7405683DDAA5A42637EC /* ResponseTests.swift in Sources */,
 				9C9C53076C06C2D12A26F7D9 /* SessionControllerTests.swift in Sources */,
 				6E2D94879CD9DEB2DAC82AA2 /* WebSocketTransport.swift in Sources */,
@@ -250,7 +251,6 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = QS946Z5WWB;
 				INFOPLIST_FILE = App/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -301,7 +301,6 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
@@ -322,7 +321,6 @@
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
@@ -334,7 +332,6 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -385,7 +382,6 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
@@ -399,7 +395,6 @@
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
@@ -411,7 +406,6 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -431,7 +425,6 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = QS946Z5WWB;
 				INFOPLIST_FILE = App/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

@@ -34,7 +34,7 @@ The app has no bearer token or application authentication. Use only a trusted de
 
 ## Calls
 
-Each conversation is carried by one outgoing CallKit call named Convoke, so iOS treats it like a phone call: it shows the call UI on the lock screen and in the Dynamic Island, routes audio like a call, and keeps capture and playback running in the background and while the phone is locked. The app declares the `audio` background mode for this. There is no PushKit or VoIP push; calls are only ever started by Start conversation or the Action Button shortcut.
+Each conversation is carried by one outgoing CallKit call named Convoke, so iOS treats it like a phone call: it shows the call UI on the lock screen and in the Dynamic Island, routes audio like a call, and keeps capture and playback running in the background and while the phone is locked. The app declares the `audio` and `voip` background modes for this; without `voip`, CallKit refuses every call as unentitled. If a call does not start, the log records only the error domain and code. There is no PushKit or VoIP push; calls are only ever started by Start conversation or the Action Button shortcut.
 
 - **Start.** Convoke requests the call before opening the microphone. If iOS refuses it (for example, another call is active) or does not activate the call's audio within 10 seconds, an error appears and the connection stays as it was. Nothing is captured.
 - **End.** The call's End control, a headset button or an incoming phone call that replaces it ends the conversation. If Convoke is in the background when that happens, it also disconnects. End conversation, Disconnect and every failure end the call; connection, capture and playback failures report it to iOS as failed.

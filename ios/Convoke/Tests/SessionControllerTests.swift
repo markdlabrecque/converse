@@ -919,6 +919,16 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertNil(session.errorMessage)
     }
 
+    func testCallThatDidNotStartLogsOnlyErrorDomainAndCode() async {
+        makeSession()
+        await connect()
+        call.startError = NSError(domain: "com.apple.CallKit.error.requesttransaction", code: 1,
+                                  userInfo: [NSLocalizedDescriptionKey: "not for the log"])
+        await session.startConversation()
+        XCTAssertEqual(logs.last, "Call did not start: com.apple.CallKit.error.requesttransaction code 1")
+        XCTAssertEqual(session.errorMessage, Self.callRefused)
+    }
+
     func testCallEndedEndsConversationInReadyRecordingAndWaiting() async {
         // Recording: the connection stays open.
         makeSession()
