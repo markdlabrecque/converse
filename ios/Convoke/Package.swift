@@ -12,7 +12,7 @@ let package = Package(
             exclude: ["Core", "App/CallKitCall.swift", "App/ContentView.swift",
                       "App/ConvokeApp.swift", "App/StartConversationIntent.swift",
                       "App/Info.plist", "Convoke.xcodeproj",
-                      "README.md", "project.yml", "scripts"],
+                      "README.md", "project.yml", "scripts", "Shared", "Widgets"],
             sources: ["Tests", "App/WebSocketTransport.swift", "App/AppleSpeechCapture.swift", "App/PCMPlayer.swift"]
         )
     ]

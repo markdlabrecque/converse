@@ -7,10 +7,11 @@ import UIKit
 @MainActor
 struct ConvokeApp: App {
     // Register for backgrounding before either the view or a cold App Intent can use the session.
-    private static let runtime: (session: SessionController, backgroundObserver: NotificationCenter.ObservationToken) = {
+    private static let runtime: (session: SessionController, call: CallKitCall, backgroundObserver: NotificationCenter.ObservationToken) = {
+        let call = CallKitCall()
         let session = SessionController(
             transport: WebSocketTransport(), recognition: AppleSpeechCapture(waitForActivation: waitForCapture),
-            timer: DeadlineTimer(), silenceTimer: DeadlineTimer(), player: PCMPlayer(), call: CallKitCall(),
+            timer: DeadlineTimer(), silenceTimer: DeadlineTimer(), player: PCMPlayer(), call: call,
             log: { message in Logger(subsystem: "com.convoke.app", category: "session").error("\(message, privacy: .public)") }
         )
         // Inactivity alone can mean a permission sheet is open. During a call the
@@ -18,8 +19,20 @@ struct ConvokeApp: App {
         let observer = NotificationCenter.default.addObserver(of: UIApplication.self, for: .didEnterBackground) { _ in
             if !session.isCallActive { session.disconnect() }
         }
-        return (session, observer)
+        return (session, call, observer)
     }()
+
+    init() {
+        // A Live Activity button can launch Convoke in the background; build the runtime first.
+        let call = Self.runtime.call
+        CallControls.handler = { command in
+            switch command {
+            case .end: call.requestEnd()
+            case .setMuted(let muted): call.requestMute(muted)
+            }
+        }
+        CallKitCall.endStaleActivities()
+    }
 
     var body: some Scene {
         WindowGroup { ContentView(session: Self.runtime.session) }
