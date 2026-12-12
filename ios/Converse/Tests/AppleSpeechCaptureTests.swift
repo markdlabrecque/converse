@@ -84,6 +84,15 @@ final class AppleSpeechCaptureTests: XCTestCase {
         }
     }
 
+    func testFinalAddingWordsAfterVolatileTextIsSpeech() {
+        let adapter = AppleSpeechCapture()
+        defer { adapter.cancel() }
+        var speech = 0
+        adapter.processResult(text: "I want to", isFinal: false) { speech += 1 }
+        adapter.processResult(text: "I want to book a table for four tomorrow", isFinal: true) { speech += 1 }
+        XCTAssertEqual(speech, 2, "A final with new words is new speech")
+    }
+
     func testSpeechActivityReportsOnlyNewTranscriptText() {
         let adapter = AppleSpeechCapture()
         defer { adapter.cancel() }
