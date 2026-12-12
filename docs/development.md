@@ -633,3 +633,21 @@ These are test-only injected fixtures, not a runnable server mode for a physical
 ## Reporting
 
 Link the dated evidence and consolidated results from the PR or ticket. Slice acceptance is complete only when every required automated and physical row is `Pass`. A `Fail` or an unrun row must stay visible; do not edit expected results to match observed behavior. Administrative issue closure, including the owner's closure of #30 with work deferred, does not satisfy those acceptance criteria.
+
+## Reading logs after a field session
+
+The server logs one `Connection opened` and one `Connection closed` line per conversation connection. Each carries an ISO 8601 UTC timestamp (`at`). The close line also carries the close code (`code`, or `none`), the error type when the server failed the connection (`error`), the duration in seconds (`durationSeconds`) and the number of turns completed (`turns`). No line carries message text, reply text or audio.
+
+### Server (Omarchy)
+
+The `converse-server` container must be started with `--log-driver journald`, or its lines vanish with the container when `--rm` removes it:
+
+```sh
+docker run --rm --log-driver journald --name converse-server ...
+```
+
+Read the lines afterwards on Omarchy with:
+
+```sh
+journalctl CONTAINER_NAME=converse-server --since today
+```
