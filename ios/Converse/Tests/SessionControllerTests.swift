@@ -1488,7 +1488,10 @@ final class SessionControllerTests: XCTestCase {
         player.failBegin = true
         speech.text = "next"
         await session.submitCapture()
-        transport.frames = [.string(#"{"type":"agent.audio","sequence":0,"data":"AAA="}"#)]
+        transport.frames = [
+            .string(#"{"type":"agent.text","text":"hi"}"#),
+            .string(#"{"type":"agent.audio","sequence":0,"data":"AAA="}"#),
+        ]
         try await waitUntil("playback failed") { self.session.error == .playbackFailed }
         XCTAssertEqual(session.state, .disconnected)
         XCTAssertFalse(session.isConversationActive)
