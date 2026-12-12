@@ -84,6 +84,7 @@ final class StreamingFailureTests: XCTestCase {
 
     func testDeadlineRemainsActiveThroughStalledDoneWrite() async throws {
         let attempted = expectation(description: "done write attempted")
+        let history = try temporaryHistory()
         let app = try await Application.make(.testing)
         let probe = WriteProbe()
         app.get("conversation") { _ -> Response in
@@ -91,7 +92,7 @@ final class StreamingFailureTests: XCTestCase {
             response.upgrader = ConversationUpgrader { socket in
                 let gate = socket.eventLoop.makePromise(of: Void.self)
                 socket.onClose.whenComplete { _ in gate.fail(FixtureFailure()) }
-                _ = Conversation(socket: socket, timeout: .seconds(1), agent: EchoTestAgent(),
+                _ = Conversation(socket: socket, timeout: .seconds(1), agent: EchoTestAgent(), phone: testPhone, history: history,
                                  synthesize: SpeechAudio.stream(wrapping: { _ in Data([1, 2]) }),
                                  sendFrame: { frame in
                     probe.record(frame)
@@ -109,7 +110,7 @@ final class StreamingFailureTests: XCTestCase {
         do {
             try await app.server.start(address: .hostname("127.0.0.1", port: 0))
             let port = try XCTUnwrap(app.http.server.shared.localAddress?.port)
-            let socket = try await TestWebSocket.connect(to: URL(string: "ws://127.0.0.1:\(port)/conversation")!)
+            let socket = try await TestWebSocket.connect(to: URL(string: "ws://127.0.0.1:\(port)/conversation?phone=\(testPhone)")!)
             defer { socket.cancel(with: .goingAway, reason: nil) }
             try await socket.send(.string("{\"type\":\"user.text\",\"text\":\"fixture\"}"))
             _ = try await socket.receive() // text
@@ -145,10 +146,11 @@ final class StreamingFailureTests: XCTestCase {
                 let app = try await Application.make(.testing)
                 do {
                     try configure(app, turnTimeout: timeout ? .seconds(1) : .seconds(10),
-                                  stream: { try await synthesizer.stream($0) }, agent: EchoTestAgent())
+                                  stream: { try await synthesizer.stream($0) }, agent: EchoTestAgent(),
+                                  history: try temporaryHistory())
                     try await app.server.start(address: .hostname("127.0.0.1", port: 0))
                     let port = try XCTUnwrap(app.http.server.shared.localAddress?.port)
-                    let socket = try await TestWebSocket.connect(to: URL(string: "ws://127.0.0.1:\(port)/conversation")!)
+                    let socket = try await TestWebSocket.connect(to: URL(string: "ws://127.0.0.1:\(port)/conversation?phone=\(testPhone)")!)
                     defer { socket.cancel(with: .goingAway, reason: nil) }
                     try await socket.send(.string("{\"type\":\"user.text\",\"text\":\"fixture\"}"))
                     _ = try await socket.receive()

@@ -8,7 +8,7 @@ For project language, see the [glossary](../GLOSSARY.md) and [domain model](../d
 
 Use a Mac running macOS 13 or later with Swift 6.4 or later, plus either the Docker Kokoro sidecar below or an installed system speech voice. The committed dependency resolution currently requires Swift 6.4.
 
-Set the agent base URL and model first. The server will not start without them:
+Set the agent base URL, the model and the history directory first. The server will not start without them:
 
 | Variable | Meaning |
 | --- | --- |
@@ -17,6 +17,8 @@ Set the agent base URL and model first. The server will not start without them:
 | `CONVERSE_AGENT_API_KEY` | Optional. Sent as a Bearer token. |
 | `CONVERSE_BIND_HOST` | Optional. Defaults to `127.0.0.1` (loopback) when unset or blank. |
 | `CONVERSE_TURN_TIMEOUT_SECONDS` | Optional. Whole-turn deadline in seconds. Defaults to `120`; if set, it must be an integer from `10` to `3600` or startup fails. |
+| `CONVERSE_HISTORY_DIR` | Directory holding each phone's [conversation history](#conversation-history). It must exist and be writable by the server; unset, empty, not a directory or not writable stops startup. |
+| `CONVERSE_HISTORY_MAX_BYTES` | Optional. Cap on one phone's stored history, counted in UTF-8 bytes of message text. Defaults to `1048576` (1 MiB); if set, it must be an integer from `65536` to `16777216` or startup fails. |
 
 ```sh
 # Ollama (ollama serve; ollama pull llama3.2)
@@ -25,6 +27,8 @@ export CONVERSE_AGENT_MODEL=llama3.2
 # llama.cpp (llama-server -m model.gguf --port 8081); the model name is mostly ignored
 # export CONVERSE_AGENT_BASE_URL=http://localhost:8081/v1
 # export CONVERSE_AGENT_MODEL=local
+export CONVERSE_HISTORY_DIR="$PWD/server/.history"  # git-ignored
+mkdir -p "$CONVERSE_HISTORY_DIR"
 
 cd server
 swift run ConverseServer serve
@@ -35,6 +39,17 @@ PORT=9090 swift run ConverseServer serve
 Connect locally at `ws://127.0.0.1:8080/conversation`. For direct phone access, set `CONVERSE_BIND_HOST` to the Mac's numeric tailnet address before starting the server, then connect to `ws://<Mac-Tailscale-address>:8080/conversation`.
 
 The loopback default keeps the server local. The server has **no application authentication or TLS**. If you override the bind host, restrict access with the Mac's firewall and tailnet ACLs. Tailscale does not protect other reachable interfaces. Do not expose this server to untrusted networks.
+
+## Conversation history
+
+Each phone has one persistent history, kept as text on the server's disk and shared by every connection from that phone. The phone names itself with the `phone=<UUID>` query item; a connection to `/conversation` without one that parses as a UUID is refused with HTTP 400 before the WebSocket upgrade.
+
+- **Layout.** One JSON file per phone in `CONVERSE_HISTORY_DIR`, named `<lowercased UUID>.json` and holding `[{"role":"user","content":"..."},{"role":"assistant","content":"..."}, ...]`. Files are written atomically (a temporary file, then a rename) with mode `0600`. Nothing else is stored: no audio, no system prompt, no timestamps.
+- **Turns.** A turn sends the system prompt, the stored history and the new user text to the agent. The user text and the reply are appended together, once the `agent.text` frame has been written. A turn interrupted before then (disconnect, timeout, agent failure, takeover) leaves the file unchanged. The file is read again at every turn.
+- **Cap.** If the stored history plus the new user text would exceed `CONVERSE_HISTORY_MAX_BYTES`, the agent is not called. If the reply would take it past the cap, `agent.text` is not sent. Either way nothing is stored, the server logs an error with the cap, the stored bytes and the message count, sends `{"type":"history.full"}`, and closes the connection normally. History is never trimmed or summarized: delete it to start over.
+- **One connection per phone.** A newer connection from the same phone closes the older one (normal closure); the older connection's unfinished turn stores nothing.
+- **Delete.** `swift run ConverseServer delete-history` (or the built binary with the argument `delete-history`) deletes every history file in `CONVERSE_HISTORY_DIR`, prints how many it removed, and exits. It needs only `CONVERSE_HISTORY_DIR`, not the agent settings, and can run while the server is running: the next turn starts with no history.
+- **Containers.** A container running the server needs a writable volume mounted at `CONVERSE_HISTORY_DIR`; without one, history is lost with the container, and a read-only path stops startup.
 
 ## Linux
 
@@ -82,6 +97,8 @@ The same command works on an Apple Silicon Mac. Docker must be running; the firs
      export CONVERSE_AGENT_MODEL=hermes-agent
      unset CONVERSE_BIND_HOST PORT  # use the default loopback bind and port 8080
      export CONVERSE_TURN_TIMEOUT_SECONDS=600
+     export CONVERSE_HISTORY_DIR="${CONVERSE_HISTORY_DIR:-$PWD/server/.history}"
+     mkdir -p "$CONVERSE_HISTORY_DIR" || exit 1
      IFS= read -rs -p 'Hermes API_SERVER_KEY: ' CONVERSE_AGENT_API_KEY || exit 1
      printf '\n'
      [[ -n "$CONVERSE_AGENT_API_KEY" ]] || exit 1
@@ -117,24 +134,26 @@ Send a JSON text message containing only `type` and `text`:
 {"type":"user.text","text":"hello"}
 ```
 
-The server trims whitespace and sends the text, with this connection's earlier turns, to the agent. A short system prompt asks for brief, plain spoken replies without markdown. The whole reply goes back as `agent.text`. The server then synthesizes it and sends the PCM as it is produced. With Kokoro, it requests `stream: true` and forwards each part of the HTTP body as `agent.audio` frames, so the phone can start playing before synthesis finishes. The next body part is read only after the previous frame has been written (backpressure). The macOS voice still produces the whole reply first, which is then sent in the same frames, and Kokoro failures never fall back to it. The agent still finishes its whole text reply before speech starts. Frames:
+The server trims whitespace and sends the text, with the phone's stored [history](#conversation-history), to the agent. A short system prompt asks for brief, plain spoken replies without markdown. The whole reply goes back as `agent.text`. The server then synthesizes it and sends the PCM as it is produced. With Kokoro, it requests `stream: true` and forwards each part of the HTTP body as `agent.audio` frames, so the phone can start playing before synthesis finishes. The next body part is read only after the previous frame has been written (backpressure). The macOS voice still produces the whole reply first, which is then sent in the same frames, and Kokoro failures never fall back to it. The agent still finishes its whole text reply before speech starts. Frames:
 
 - `agent.audio` with zero-based `sequence` and base64 `data`. The decoded bytes are headerless, 24 kHz mono signed 16-bit little-endian PCM.
 - `agent.done` with `chunks` equal to the number of audio messages sent.
+
+The phone adds the query item `phone=<UUID>` (a random per-phone identifier) to the connection URL, next to any other query items; the server refuses connections without it. As the first and only frame of a response, the server sends `{"type":"history.full"}` (no other keys) when storing the turn would pass the history cap, then closes the connection normally: the phone speaks "Conversation history is full", does not reconnect, and ends the conversation as failed.
 
 The iPhone receives while playing on one audio engine per reply. It starts at 9600 PCM bytes, about 200 ms, or flushes a shorter completed reply at EOF. It keeps capture off during buffering, playback and temporary underruns. A turn finishes only after validated `agent.done` AND actual playback of the last scheduled sample. An empty queue before done is not completion. Neither multiple network frames nor first wire audio proves early speaker output.
 
 End conversation before validated done stops playback and disconnects to cancel unfinished server work. After done, End stops queued playback but can keep the connection ready. Backgrounding, disconnect and audio interruption stop capture/playback; stale callbacks cannot restart them. There is no barge-in, automatic reconnect or voice fallback.
 
-Limits are 16384 UTF-8 bytes of trimmed input, 32768 UTF-8 bytes per JSON message, 16384 decoded bytes per audio chunk, and 8 MiB of accumulated PCM per turn. Fragmented incoming messages share the same 32768-byte limit. The deadline covers the whole turn, including the agent request, synthesis and socket writes. It defaults to 120 seconds and is configurable with `CONVERSE_TURN_TIMEOUT_SECONDS`. Invalid input, binary messages, overlapping turns, conversion or synthesis errors, oversized audio, and timeouts close the connection. A synthesis failure after some audio was sent closes the connection (1011) without `agent.done`; the 8 MiB cap is enforced as audio arrives. A close handshake has a one-second deadline, after which TCP is forcibly closed even if the peer does not acknowledge or a write is stalled. No further application or ping messages are processed while closing. Client frames must be masked and must not set reserved bits, since no extensions are negotiated. A disconnect, failed socket write or turn deadline cancels synthesis, including the actual upstream Kokoro HTTP request, and releases the conversation. The deadline stays active through the final done write. Cancellation and partial failures cannot send successful done or later audio after closure. Reconnecting starts a new session; interrupted turns are not resumed.
+Limits are 16384 UTF-8 bytes of trimmed input, 32768 UTF-8 bytes per JSON message, 16384 decoded bytes per audio chunk, and 8 MiB of accumulated PCM per turn. Fragmented incoming messages share the same 32768-byte limit. The deadline covers the whole turn, including the agent request, synthesis and socket writes. It defaults to 120 seconds and is configurable with `CONVERSE_TURN_TIMEOUT_SECONDS`. Invalid input, binary messages, overlapping turns, conversion or synthesis errors, oversized audio, and timeouts close the connection. A synthesis failure after some audio was sent closes the connection (1011) without `agent.done`; the 8 MiB cap is enforced as audio arrives. A close handshake has a one-second deadline, after which TCP is forcibly closed even if the peer does not acknowledge or a write is stalled. No further application or ping messages are processed while closing. Client frames must be masked and must not set reserved bits, since no extensions are negotiated. A disconnect, failed socket write or turn deadline cancels synthesis, including the actual upstream Kokoro HTTP request, and releases the conversation. The deadline stays active through the final done write. Cancellation and partial failures cannot send successful done or later audio after closure. Reconnecting continues the phone's stored history; interrupted turns are neither stored nor resumed.
 
-Transcripts and audio stay in memory. The application neither writes them to disk nor logs transcript content. Each connection keeps its own history in memory (the last 40 messages) and drops it on disconnect. The agent behind the endpoint may store the conversation text it receives under its own settings (Hermes, for example, keeps the sessions it receives over its API in its own database). Converse neither controls nor deletes that copy. Logs carry sizes and status codes, never transcript or reply text. If the endpoint is unreachable, returns an error, or sends an empty reply, the server logs the reason and closes the connection with WebSocket code 1011 (server error). It never falls back to an echo. Kokoro voice selection uses `CONVERSE_KOKORO_VOICE`. Agent text generation is not streamed; Kokoro audio is.
+Audio stays in memory and is never written to disk. Conversation text is written to disk only as each phone's [history](#conversation-history) in `CONVERSE_HISTORY_DIR`, kept until `delete-history` removes it. The agent behind the endpoint may store the conversation text it receives under its own settings (Hermes, for example, keeps the sessions it receives over its API in its own database). Converse neither controls nor deletes that copy. Logs carry sizes, counts and status codes, never transcript or reply text; turn log lines include `historyMessages` and `historyBytes`. If the endpoint is unreachable, returns an error, or sends an empty reply, the server logs the reason and closes the connection with WebSocket code 1011 (server error). It never falls back to an echo. Kokoro voice selection uses `CONVERSE_KOKORO_VOICE`. Agent text generation is not streamed; Kokoro audio is.
 
 ## Tests
 
 Use the [automated checks guide](../docs/development.md#automated-checks) for server build/test commands, prerequisites, actual CI names, optional Kokoro smoke and system-voice reproduction links. Run the server build on a Mac to compile the macOS voice adapter, which Linux excludes. The shared Apple app command does not run the server suite. See the [ongoing physical-device smoke checklist](../docs/development.md#ongoing-physical-device-smoke) for audio changes and releases; unrelated server changes do not require the complete phone checklist.
 
-The default XCTest suite injects the agent and synthesis and needs no audio hardware or model. A stubbed endpoint checks the agent request shape, auth header and error handling. It covers validation, wire and fragmented-message limits, invalid UTF-8, ordering and chunk counts, sequential turns, failure closure, timeout and disconnect cancellation. Regression tests check conversation deallocation, unacknowledged close handshakes, stalled writes, and masking/reserved-bit violations on complete and fragmented wire frames. Converter tests use generated PCM buffers to check resampling, mono Int16 little-endian output, and the cap during accumulation. Tests bind loopback on an ephemeral port, regardless of the run-time host and port configuration.
+The default XCTest suite injects the agent and synthesis and needs no audio hardware or model. A stubbed endpoint checks the agent request shape, auth header and error handling. It covers validation, wire and fragmented-message limits, persistent history (continuation across connections and restarts, interrupted turns, the cap on user text and on replies, takeover, `delete-history`, settings validation and refusal without a phone identifier), invalid UTF-8, ordering and chunk counts, sequential turns, failure closure, timeout and disconnect cancellation. Regression tests check conversation deallocation, unacknowledged close handshakes, stalled writes, and masking/reserved-bit violations on complete and fragmented wire frames. Converter tests use generated PCM buffers to check resampling, mono Int16 little-endian output, and the cap during accumulation. Tests bind loopback on an ephemeral port, regardless of the run-time host and port configuration.
 
 The Kokoro smoke test uses a stub agent with the real sidecar. It verifies non-silent PCM over a local WebSocket and reports first source PCM, synthesis EOF, first wire audio and wire done relative to one monotonic request start. Output contains sizes, durations and counts only. It does not prove real agent generation, physical early playback or Tailscale connectivity. Record those separately in the [Slice 4 verification and owner handoff](../docs/development.md#slice-4-streaming-verification). The earlier Kokoro section is historical complete-reply baseline evidence, not streaming acceptance.
 
