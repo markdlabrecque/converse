@@ -174,7 +174,7 @@ final class WebSocketTransportTests: XCTestCase {
         var reported: DisconnectReason?
         transport.onDisconnect = { reported = $0 }
         try await transport.connect(to: url)
-        // Frames 4-15 s apart for 60 s of fake time; the 20 s deadline never fires.
+        // Each frame reschedules (and so resets) the 20 s deadline. CaptureTimer.schedule replaces the previous deadline, so frames less than 20 s apart never let it fire.
         for _ in 0..<6 {
             let before = liveness.scheduleCount
             server.sendText("frame")
