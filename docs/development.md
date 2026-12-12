@@ -162,12 +162,12 @@ Converse has a CarPlay voice-based conversation scene ([#119](https://github.com
 
 Setup for a device build:
 
-1. In the Apple Developer portal, enable the CarPlay voice-based conversational capability (`com.apple.developer.carplay-voice-based-conversation`) on the App ID `com.converse.app`. The widget App ID `com.converse.app.widgets` needs no CarPlay capability.
-2. Create two development provisioning profiles for team `QS946Z5WWB` and install them: `Converse Development` for `com.converse.app` (with the CarPlay capability) and `Converse Widgets Development` for `com.converse.app.widgets`.
+1. In the Apple Developer portal, enable the CarPlay voice-based conversational capability (`com.apple.developer.carplay-voice-based-conversation`) on the App ID `com.markdlabrecque.converse`. The widget App ID `com.markdlabrecque.converse.widgets` needs no CarPlay capability.
+2. Create two development provisioning profiles for team `QS946Z5WWB` and install them: `Converse Development` for `com.markdlabrecque.converse` (with the CarPlay capability) and `Converse Widgets Development` for `com.markdlabrecque.converse.widgets`.
 3. Run `xcodegen generate` in `ios/Converse` if `project.yml` changed, and select team `QS946Z5WWB`. The app and widget targets use manual signing for iPhone builds only; simulator builds and unsigned CI builds (`CODE_SIGNING_ALLOWED=NO`) are unaffected.
 4. Automatic signing does not install the app in CarPlay: it cannot produce a profile carrying the entitlement, so the build fails to sign or Converse never appears on the CarPlay screen.
 5. To open CarPlay Simulator, connect the iPhone to the Mac, then in Xcode 27 open Device Hub, choose the iPhone and open CarPlay Simulator.
-6. In Console.app, filter on subsystem `com.converse.app`, category `carplay`, to see the log lines named below.
+6. In Console.app, filter on subsystem `com.markdlabrecque.converse`, category `carplay`, to see the log lines named below.
 
 ### CarPlay checklist (#119)
 

@@ -21,7 +21,7 @@ targets:
       - target: ConverseWidgets
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.converse.app
+        PRODUCT_BUNDLE_IDENTIFIER: com.markdlabrecque.converse
         # Device signing team, previously set only in the generated project (b3ced8f).
         DEVELOPMENT_TEAM: QS946Z5WWB
         # Manual signing for device builds only: the CarPlay entitlement needs a profile
@@ -71,7 +71,7 @@ targets:
     sources: [Widgets, Shared]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.converse.app.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: com.markdlabrecque.converse.widgets
         DEVELOPMENT_TEAM: QS946Z5WWB
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY[sdk=iphoneos*]: Apple Development
@@ -95,7 +95,7 @@ targets:
       - package: ConverseCore
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.converse.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.markdlabrecque.converse.tests
         GENERATE_INFOPLIST_FILE: YES
 schemes:
   Converse:

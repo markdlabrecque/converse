@@ -16,7 +16,7 @@ import UIKit
 /// which one to delete; the `Voice control as root: true|false` log line reports the result.
 @MainActor
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
-    private static let log = Logger(subsystem: "com.converse.app", category: "carplay")
+    private static let log = Logger(subsystem: "com.markdlabrecque.converse", category: "carplay")
 
     private var interfaceController: CPInterfaceController?
     private var observation: AnyCancellable?

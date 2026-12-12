@@ -400,7 +400,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.converse.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.markdlabrecque.converse;
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Converse Development";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -421,7 +421,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.converse.app.widgets;
+				PRODUCT_BUNDLE_IDENTIFIER = com.markdlabrecque.converse.widgets;
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Converse Widgets Development";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -444,7 +444,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.converse.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.markdlabrecque.converse;
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Converse Development";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -465,7 +465,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.converse.app.widgets;
+				PRODUCT_BUNDLE_IDENTIFIER = com.markdlabrecque.converse.widgets;
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Converse Widgets Development";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -482,7 +482,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.converse.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.markdlabrecque.converse.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -621,7 +621,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.converse.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.markdlabrecque.converse.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
