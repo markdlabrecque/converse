@@ -128,7 +128,7 @@ public final class SessionController: ObservableObject {
     public static let urlDefaultsKey = "conversationURL"
     public static let phoneIdentifierDefaultsKey = "phoneIdentifier"
     /// Silence after speech that ends a turn.
-    public static let silenceSeconds: TimeInterval = 2.5
+    public static let silenceSeconds: TimeInterval = 4.0
     /// Hard limit for one captured turn.
     public static let captureLimitSeconds: TimeInterval = 300
     /// How long a dropped conversation connection is retried before the conversation ends.
@@ -585,7 +585,7 @@ public final class SessionController: ObservableObject {
         timer.schedule(after: Self.captureLimitSeconds) { [weak self] in
             Task { @MainActor in
                 guard let self, self.captureID == id else { return }
-                await self.submitCapture()
+                await self.submitCapture(reason: .captureLimit)
             }
         }
     }
@@ -661,7 +661,7 @@ public final class SessionController: ObservableObject {
         silenceTimer.schedule(after: Self.silenceSeconds) { [weak self] in
             Task { @MainActor in
                 guard let self, self.captureID == id else { return }
-                await self.submitCapture()
+                await self.submitCapture(reason: .silence)
             }
         }
     }
@@ -694,7 +694,14 @@ public final class SessionController: ObservableObject {
         if isConversationActive, !isMuted, state == .ready { await startCapture() }
     }
 
-    public func submitCapture() async {
+    private enum SubmitReason: CustomStringConvertible {
+        case silence, captureLimit
+        var description: String { self == .silence ? "silence" : "capture limit" }
+    }
+
+    public func submitCapture() async { await submitCapture(reason: .silence) }
+
+    private func submitCapture(reason: SubmitReason) async {
         guard state == .recording, !isFinalizing, let id = captureID else { return }
         isFinalizing = true
         timer.cancel()
@@ -711,6 +718,7 @@ public final class SessionController: ObservableObject {
         captureID = nil
         isFinalizing = false
         recognition.cancel()
+        notice("Capture submitted: \(reason), \(text.utf8.count) UTF-8 bytes")
         guard !text.isEmpty else {
             // Nothing was said before the limit: keep listening.
             state = .ready

@@ -195,6 +195,14 @@ When the audio route changes during a reply (Bluetooth headphones or a car's aud
 | --- | --- | --- |
 | Route change during a reply | Turn Bluetooth headphones or the car's audio off and on during a reply: the reply stops, nothing is spoken and no error shows, and the conversation continues with listening | Pending |
 
+### Long message checklist (#137)
+
+Converse now waits 4.0 seconds of silence before submitting, and new final text from the recognizer counts as speech ([#137](https://github.com/markdlabrecque/converse/issues/137)). The row below needs a physical iPhone. Record date, SHA, iPhone/iOS and who observed each result. Only the owner changes a row from Pending.
+
+| Check | Expected outcome | Result |
+| --- | --- | --- |
+| Speak a long message with deliberate 3 s pauses mid-sentence | The message is submitted whole as one turn, not split at the pauses | Pending |
+
 ## CarPlay
 
 Converse has a CarPlay voice-based conversation scene ([#119](https://github.com/markdlabrecque/converse/issues/119)); see the [README's CarPlay section](../ios/Converse/README.md#carplay). The coding agent ran the rows it could in CarPlay Simulator on December 11, 2026; rows that need speech, the lock screen or a car stay Pending until the owner records a result.
@@ -287,8 +295,8 @@ Result column: `Pending`, `Pass` or `Fail`, with notes.
 
 | # | Check | Expected | Result |
 | --- | --- | --- | --- |
-| 6 | Say a short sentence and stay silent | Submission about 2.5 s after you stop; status goes Finishing, Waiting for reply, Playing reply | Pass, owner-reported physical-device check |
-| 7 | Pause briefly (under 2.5 s) mid-sentence, then continue | One turn, not split at the pause | Pass, owner-reported physical-device check |
+| 6 | Say a short sentence and stay silent | Submission about 4.0 s after you stop; status goes Finishing, Waiting for reply, Playing reply | Pending (earlier pass at 2.5 s) |
+| 7 | Pause briefly (under 4.0 s) mid-sentence, then continue | One turn, not split at the pause | Pending (earlier pass at 2.5 s) |
 | 8 | Stay silent before speaking for 10 s or more | No submission and no silence countdown until speech is heard | Pass |
 | 9 | Wait for the full reply | Complete reply plays, then status returns to Listening without touching the phone | Pass, owner-reported physical-device check |
 | 10 | Complete at least three consecutive turns without touching the phone | Each turn is sent, answered and played; the agent has context from earlier turns | Pass, owner-reported physical-device check |
