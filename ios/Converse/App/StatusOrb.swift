@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct StatusOrb: View {
-    enum Kind: Equatable {
+    enum Kind: Hashable {
         case idle, listening(rings: Bool), waiting, playing, muted
     }
 

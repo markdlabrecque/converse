@@ -25,6 +25,7 @@ struct ContentView: View {
                 Spacer(minLength: 16)
                 VStack(spacing: 16) {
                     StatusOrb(kind: orbKind)
+                        .id(orbKind)
                         .accessibilityHidden(true)
                     Text(title)
                         .font(.system(.largeTitle, design: .rounded, weight: .semibold))
