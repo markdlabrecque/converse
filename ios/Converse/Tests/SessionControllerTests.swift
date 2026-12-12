@@ -1395,6 +1395,105 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(transport.sent.count, 2)
     }
 
+    // MARK: Audio route change (#133)
+
+    func testRouteChangeMidReplyDropsTheRestAndListensAgain() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await startReply()
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        let stops = player.stops
+        let limits = timer.schedules
+        player.onRouteChange?()
+        try await waitUntil("listening") { self.session.state == .recording }
+        XCTAssertEqual(player.stops, stops + 1)
+        XCTAssertEqual(speech.starts, 2, "The overlap capture becomes the turn")
+        XCTAssertEqual(timer.schedules, limits + 1)
+        XCTAssertNil(session.error)
+        XCTAssertTrue(speaker.phrases.isEmpty)
+        XCTAssertEqual(transport.disconnects, 0)
+        // Frames still arriving are validated and dropped, never played.
+        let enqueues = player.enqueues
+        pushReplyFrames(audio: 2, done: true)
+        try await waitUntil("frames consumed") { self.transport.frames.isEmpty }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(player.enqueues, enqueues)
+        XCTAssertEqual(transport.disconnects, 0)
+        XCTAssertTrue(session.isConversationActive)
+        speech.text = "next"
+        await session.submitCapture()
+        XCTAssertEqual(transport.sent.count, 2)
+    }
+
+    func testRouteChangeWhileDrainingAfterDoneListensAgain() async throws {
+        makeSession()
+        await connect()
+        player.holdEnd = true
+        await session.startConversation()
+        try await startReply(done: true)
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        try await waitUntil("end stream pending") { self.player.pendingEnd != nil }
+        player.onRouteChange?()
+        try await waitUntil("listening") { self.session.state == .recording }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertNil(session.error)
+        XCTAssertEqual(transport.disconnects, 0)
+        XCTAssertEqual(speech.starts, 2)
+        speech.text = "next"
+        await session.submitCapture()
+        XCTAssertEqual(transport.sent.count, 2)
+    }
+
+    func testRouteChangeWhileMutedStaysMutedAndDoesNotListen() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await startReply()
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        call.setMuted(true)
+        let starts = speech.starts
+        player.onRouteChange?()
+        try await waitUntil("ready") { self.session.state == .ready }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertTrue(session.isMuted)
+        XCTAssertEqual(speech.starts, starts)
+        XCTAssertNil(session.error)
+        XCTAssertEqual(transport.disconnects, 0)
+        pushReplyFrames(audio: 1, done: true)
+        try await waitUntil("frames consumed") { self.transport.frames.isEmpty }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(speech.starts, starts)
+    }
+
+    func testFailingRestartAfterRouteChangeEndsTheCall() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await startReply()
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        player.onRouteChange?()
+        try await waitUntil("listening") { self.session.state == .recording }
+        pushReplyFrames(audio: 0, done: true)
+        try await waitUntil("frames consumed") { self.transport.frames.isEmpty }
+        for _ in 0..<20 { await Task.yield() }
+        // The next reply starts a fresh engine, which fails.
+        player.failBegin = true
+        speech.text = "next"
+        await session.submitCapture()
+        transport.frames = [.string(#"{"type":"agent.audio","sequence":0,"data":"AAA="}"#)]
+        try await waitUntil("playback failed") { self.session.error == .playbackFailed }
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertFalse(session.isConversationActive)
+    }
+
     func testMuteCancelsOverlapCapture() async throws {
         makeSession()
         await connect()
@@ -1764,11 +1863,16 @@ private final class FakePlayer: ConversationPlayer {
     var begins = 0
     var enqueues = 0
     var onStarted: (() -> Void)?
+    var onRouteChange: (() -> Void)?
     var holdEnd = false
+    var failBegin = false
     var pendingEnd: CheckedContinuation<Void, Error>?
-    func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void) throws {
+    func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
+                     onRouteChange: @escaping () -> Void) throws {
         begins += 1
+        if failBegin { throw ResponseError.invalid }
         self.onStarted = onStarted
+        self.onRouteChange = onRouteChange
     }
     func enqueue(pcm: Data) throws { enqueues += 1 }
     func endStream() async throws {

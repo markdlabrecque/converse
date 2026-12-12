@@ -38,7 +38,7 @@ final class PCMPlayerRuntimeTests: XCTestCase {
             let player = PCMPlayer()
             var starts = 0
             var failures = 0
-            try player.beginStream(onStarted: { starts += 1 }, onFailure: { failures += 1 })
+            try player.beginStream(onStarted: { starts += 1 }, onFailure: { failures += 1 }, onRouteChange: {})
             defer { player.stop() }
             try player.enqueue(pcm: Data(count: bytes))
             XCTAssertEqual(starts, bytes >= 9_600 ? 1 : 0)
@@ -61,7 +61,7 @@ final class PCMPlayerRuntimeTests: XCTestCase {
         defer { player.stop() }
         var starts = 0
         var failures = 0
-        try player.beginStream(onStarted: { starts += 1 }, onFailure: { failures += 1 })
+        try player.beginStream(onStarted: { starts += 1 }, onFailure: { failures += 1 }, onRouteChange: {})
         try player.enqueue(pcm: Data(count: 48_000 * 5))
         let entered = expectation(description: "EOF finalizer entered")
         let settled = expectation(description: "stop cancels actual engine drain")
@@ -81,7 +81,7 @@ final class PCMPlayerRuntimeTests: XCTestCase {
         await fulfillment(of: [settled], timeout: 3)
         XCTAssertEqual(starts, 1)
         XCTAssertEqual(failures, 0, "Explicit stop is not a playback failure")
-        try player.beginStream(onStarted: { starts += 1 }, onFailure: { failures += 1 })
+        try player.beginStream(onStarted: { starts += 1 }, onFailure: { failures += 1 }, onRouteChange: {})
         try player.enqueue(pcm: Data(count: 2))
         let restarted = expectation(description: "replacement stream drains")
         let replacement = Task { @MainActor in
@@ -102,7 +102,7 @@ final class PCMPlayerRuntimeTests: XCTestCase {
         defer { player.stop() }
         var starts = 0
         let failed = expectation(description: "actual notification observer fails the stream")
-        try player.beginStream(onStarted: { starts += 1 }, onFailure: { failed.fulfill() })
+        try player.beginStream(onStarted: { starts += 1 }, onFailure: { failed.fulfill() }, onRouteChange: {})
         try player.enqueue(pcm: Data(count: 48_000 * 5))
         NotificationCenter.default.post(
             name: AVAudioSession.interruptionNotification, object: nil,
