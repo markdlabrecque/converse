@@ -38,6 +38,10 @@ struct ConverseApp: App {
         WindowGroup { ContentView(session: Self.runtime.session) }
     }
 
+    /// The CarPlay scene reads the same session and call as the phone UI.
+    static var session: SessionController { runtime.session }
+    static var call: CallKitCall { runtime.call }
+
     @discardableResult
     static func requestConversationStart() async -> SessionController.StartRequest {
         await runtime.session.requestConversationStart(whenActive: waitForActiveScene)
