@@ -32,6 +32,7 @@
 		AFFD8CF69BAD0056C2F9F1FF /* ConverseCore in Frameworks */ = {isa = PBXBuildFile; productRef = FB4ED84A2D9148085D3B21ED /* ConverseCore */; };
 		B80BF683CDCD8A26A041F9A5 /* ConverseCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5C01C290DA970D134A5693FF /* ConverseCore */; };
 		C8BBE8AC24B936E8A767BEB6 /* SessionControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE25854AB5C7AEBE1F363A76 /* SessionControllerTests.swift */; };
+		CA4BD1E4B6B11723D256D97F /* SystemPhraseSpeaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 450DB665FD9C82FE92BDD010 /* SystemPhraseSpeaker.swift */; };
 		D38643D8A1BA659A59605E6B /* ConverseWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8098F8BBE17E7F2E46B887D1 /* ConverseWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D65BC64707CCD5E5912FFBC4 /* CarPlaySceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ED84438E8104E0F8F67F565 /* CarPlaySceneDelegate.swift */; };
 		E9E7044B189D4D2E8C36DA43 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 26FEB26C2F41BAC1D20A83D5 /* Assets.xcassets */; };
@@ -78,6 +79,7 @@
 		2E685879F3A94D9F0651D4AF /* ConverseTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = ConverseTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		2ED84438E8104E0F8F67F565 /* CarPlaySceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlaySceneDelegate.swift; sourceTree = "<group>"; };
 		35EBB503D8BB056A5DD76183 /* CallKitCall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallKitCall.swift; sourceTree = "<group>"; };
+		450DB665FD9C82FE92BDD010 /* SystemPhraseSpeaker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemPhraseSpeaker.swift; sourceTree = "<group>"; };
 		4DB7AC92F2AB3BFAD6EA34FC /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		61BD1A96A727301CEE711ECA /* PCMPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCMPlayer.swift; sourceTree = "<group>"; };
 		672A4C045A9949CF755E77C9 /* SessionErrorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionErrorTests.swift; sourceTree = "<group>"; };
@@ -191,6 +193,7 @@
 				4DB7AC92F2AB3BFAD6EA34FC /* SettingsView.swift */,
 				2917F8DADEFAB95249BFD7BD /* StartConversationIntent.swift */,
 				9C85EBF0C6756B4D8CFE5806 /* StatusOrb.swift */,
+				450DB665FD9C82FE92BDD010 /* SystemPhraseSpeaker.swift */,
 				EAE9960076D4B18E1520BD35 /* WebSocketTransport.swift */,
 			);
 			path = App;
@@ -340,6 +343,7 @@
 				6A1DF395884EA2E698B99AE3 /* SettingsView.swift in Sources */,
 				EDD151F6B6CD3C1859B7922E /* StartConversationIntent.swift in Sources */,
 				81DF22AD8CCE63887C1327DA /* StatusOrb.swift in Sources */,
+				CA4BD1E4B6B11723D256D97F /* SystemPhraseSpeaker.swift in Sources */,
 				60434C9027A7D1A82CFD3DBE /* WebSocketTransport.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

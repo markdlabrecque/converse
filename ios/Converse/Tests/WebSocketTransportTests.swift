@@ -18,7 +18,9 @@ final class WebSocketTransportTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: name) }
         let controller = SessionController(defaults: defaults, transport: transport,
                                            recognition: speech, timer: timer, silenceTimer: TransportTestTimer(),
-                                           player: TransportTestPlayer(), call: FakeCall())
+                                           player: TransportTestPlayer(), call: FakeCall(),
+                                           retryTimer: DeadlineTimer(), windowTimer: DeadlineTimer(),
+                                           speaker: FakeSpeaker())
         controller.serverURL = url.absoluteString
         await controller.connect()
         XCTAssertEqual(controller.state, .ready)
@@ -104,7 +106,9 @@ final class WebSocketTransportTests: XCTestCase {
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
         let controller = SessionController(defaults: defaults, transport: transport, recognition: speech,
-            timer: TransportTestTimer(), silenceTimer: TransportTestTimer(), player: player, call: FakeCall())
+            timer: TransportTestTimer(), silenceTimer: TransportTestTimer(), player: player, call: FakeCall(),
+                                           retryTimer: DeadlineTimer(), windowTimer: DeadlineTimer(),
+                                           speaker: FakeSpeaker())
         defer { controller.disconnect() }
         speech.isReplyPlaying = { controller.state == .playing }
         controller.serverURL = url.absoluteString

@@ -74,12 +74,27 @@ public protocol ConversationCall: AnyObject {
     func start(id: UUID) async throws
     /// Ends the call. `failed` reports it to iOS as failed.
     func end(id: UUID, failed: Bool)
+    /// Tells the call (and its Live Activity) whether the conversation is trying to reconnect.
+    func setReconnecting(id: UUID, _ reconnecting: Bool)
+}
+
+/// The only words Converse ever speaks itself. Never log them.
+public enum FixedPhrase: String {
+    case reconnecting = "Reconnecting"
+    case connectionLost = "Connection lost"
+}
+
+/// Speaks a fixed phrase. After `stop()` returns, a pending completion is never called.
+@MainActor
+public protocol PhraseSpeaker: AnyObject {
+    func speak(_ phrase: FixedPhrase, completion: @escaping @MainActor () -> Void)
+    func stop()
 }
 
 @MainActor
 public final class SessionController: ObservableObject {
     public enum State: String {
-        case disconnected, connecting, ready, recording, waiting, playing
+        case disconnected, connecting, ready, recording, waiting, playing, reconnecting
     }
 
     public static let exampleURL = "ws://<Mac Tailscale IP>:8080/conversation"
@@ -88,6 +103,12 @@ public final class SessionController: ObservableObject {
     public static let silenceSeconds: TimeInterval = 2.5
     /// Hard limit for one captured turn.
     public static let captureLimitSeconds: TimeInterval = 300
+    /// How long a dropped conversation connection is retried before the conversation ends.
+    public static let reconnectWindowSeconds: TimeInterval = 60
+    /// Seconds before each reconnect attempt; the last one repeats.
+    public static let reconnectDelays: [TimeInterval] = [1, 2, 4, 8]
+    /// The longest the "Connection lost" phrase may delay ending the call.
+    public static let connectionLostPhraseLimitSeconds: TimeInterval = 5
     private static let maxTextBytes = 16384
 
     @Published public var serverURL: String {
@@ -131,8 +152,15 @@ public final class SessionController: ObservableObject {
     private let silenceTimer: CaptureTimer
     private let player: ConversationPlayer
     private let call: ConversationCall
+    private let retryTimer: CaptureTimer
+    private let windowTimer: CaptureTimer
+    private let speaker: PhraseSpeaker
     private let log: (String) -> Void
     private var connectionID = UUID()
+    /// The URL of the current connection, reused when it drops.
+    private var connectedURL: URL?
+    private var reconnectWindowID: UUID?
+    private var connectionLostID: UUID?
     private var startRequestID: UUID?
     private var callID: UUID?
     private var captureID: UUID?
@@ -155,6 +183,7 @@ public final class SessionController: ObservableObject {
     public init(defaults: UserDefaults = .standard, transport: ConversationTransport,
                 recognition: SpeechCapture, timer: CaptureTimer, silenceTimer: CaptureTimer,
                 player: ConversationPlayer, call: ConversationCall,
+                retryTimer: CaptureTimer, windowTimer: CaptureTimer, speaker: PhraseSpeaker,
                 log: @escaping (String) -> Void = { _ in }) {
         self.defaults = defaults
         self.transport = transport
@@ -163,6 +192,9 @@ public final class SessionController: ObservableObject {
         self.silenceTimer = silenceTimer
         self.player = player
         self.call = call
+        self.retryTimer = retryTimer
+        self.windowTimer = windowTimer
+        self.speaker = speaker
         self.log = log
         serverURL = defaults.string(forKey: Self.urlDefaultsKey) ?? Self.exampleURL
         call.onEnded = { [weak self] id, inBackground in
@@ -185,6 +217,7 @@ public final class SessionController: ObservableObject {
         case .recording: return isPreparing ? "Preparing speech recognition" : (isFinalizing ? "Finishing speech recognition" : "Listening")
         case .waiting: return "Waiting for reply"
         case .playing: return "Playing reply"
+        case .reconnecting: return "Reconnecting"
         }
     }
 
@@ -207,15 +240,8 @@ public final class SessionController: ObservableObject {
         }
         let id = UUID()
         connectionID = id
-        transport.onDisconnect = { [weak self] in
-            guard let self, self.connectionID == id else { return }
-            if self.error == nil {
-                self.error = self.state == .connecting
-                    ? .couldNotConnect
-                    : .connectionLost
-            }
-            self.disconnect(failed: true)
-        }
+        installDisconnectHandler(connection: id)
+        connectedURL = url
         state = .connecting
         do {
             try await transport.connect(to: url)
@@ -230,6 +256,22 @@ public final class SessionController: ObservableObject {
         }
     }
 
+    private func installDisconnectHandler(connection id: UUID) {
+        transport.onDisconnect = { [weak self] in
+            guard let self, self.connectionID == id else { return }
+            // An attempt's own failure is handled by its connect call.
+            guard self.state != .reconnecting else { return }
+            self.connectionDropped {
+                if self.error == nil {
+                    self.error = self.state == .connecting
+                        ? .couldNotConnect
+                        : .connectionLost
+                }
+                self.disconnect(failed: true)
+            }
+        }
+    }
+
     public func disconnect() {
         disconnect(failed: false)
     }
@@ -237,6 +279,11 @@ public final class SessionController: ObservableObject {
     /// `failed` reports the call as failed: the connection or audio broke, not the user.
     private func disconnect(failed: Bool) {
         endCall(failed: failed)
+        retryTimer.cancel()
+        windowTimer.cancel()
+        speaker.stop()
+        reconnectWindowID = nil
+        connectionLostID = nil
         startRequestID = nil
         connectionID = UUID()
         transport.onDisconnect = nil
@@ -440,6 +487,10 @@ public final class SessionController: ObservableObject {
     /// closes the connection.
     public func endConversation() {
         endCall(failed: false)
+        if state == .reconnecting {
+            disconnect()
+            return
+        }
         guard isConversationActive else { return }
         isConversationActive = false
         conversationStartedAt = nil
@@ -588,9 +639,11 @@ public final class SessionController: ObservableObject {
             try await transport.send(text: String(decoding: data, as: UTF8.self))
         } catch {
             guard connectionID == connection, reply?.id == pendingReply.id else { return }
-            log("WebSocket send failed")
-            self.error = .sendFailed
-            disconnect(failed: true)
+            connectionDropped {
+                self.log("WebSocket send failed")
+                self.error = .sendFailed
+                self.disconnect(failed: true)
+            }
         }
     }
 
@@ -606,7 +659,10 @@ public final class SessionController: ObservableObject {
                         throw ResponseError.invalid
                     }
                     let id = reply.id
-                    switch try self.response.consume(frame) {
+                    // Anything the accumulator rejects (including malformed JSON) is a protocol failure.
+                    let event: ResponseEvent
+                    do { event = try self.response.consume(frame) } catch { throw ResponseError.invalid }
+                    switch event {
                     case .text:
                         break
                     case .audio(let pcm):
@@ -647,9 +703,120 @@ public final class SessionController: ObservableObject {
                 }
             } catch {
                 guard let self, self.connectionID == connection, !Task.isCancelled else { return }
-                self.log("WebSocket receive or response validation failed")
-                self.error = .receiveFailed
-                self.disconnect(failed: true)
+                let fallback = {
+                    self.log("WebSocket receive or response validation failed")
+                    self.error = .receiveFailed
+                    self.disconnect(failed: true)
+                }
+                // A protocol violation is the server's fault, not the network's.
+                if error is ResponseError { fallback() } else { self.connectionDropped(fallback) }
+            }
+        }
+    }
+
+    // MARK: Reconnecting
+
+    /// A drop during an active conversation is retried; anything else takes `fallback`.
+    private func connectionDropped(_ fallback: () -> Void) {
+        if isConversationActive, callID != nil, state != .connecting, state != .reconnecting {
+            beginReconnecting()
+        } else if state != .reconnecting {
+            fallback()
+        }
+    }
+
+    private func beginReconnecting() {
+        guard let id = callID else { return }
+        let window = UUID()
+        reconnectWindowID = window
+        connectionID = UUID()
+        transport.onDisconnect = nil
+        receiver?.cancel()
+        receiver = nil
+        transport.disconnect()
+        cancelOverlapCapture()
+        captureID = nil
+        isFinalizing = false
+        isPreparing = false
+        timer.cancel()
+        silenceTimer.cancel()
+        recognition.cancel()
+        heldText = nil
+        clearReply()
+        error = nil
+        state = .reconnecting
+        call.setReconnecting(id: id, true)
+        speaker.speak(.reconnecting) {}
+        windowTimer.schedule(after: Self.reconnectWindowSeconds) { [weak self] in
+            Task { @MainActor in self?.windowExpired(window) }
+        }
+        scheduleAttempt(0, window: window)
+    }
+
+    private func scheduleAttempt(_ n: Int, window: UUID) {
+        let delays = Self.reconnectDelays
+        retryTimer.schedule(after: delays[min(n, delays.count - 1)]) { [weak self] in
+            Task { @MainActor in
+                guard let self, self.reconnectWindowID == window else { return }
+                await self.attemptReconnect(n, window: window)
+            }
+        }
+    }
+
+    private func attemptReconnect(_ n: Int, window: UUID) async {
+        guard reconnectWindowID == window, state == .reconnecting, let url = connectedURL else { return }
+        let id = UUID()
+        connectionID = id
+        installDisconnectHandler(connection: id)
+        do {
+            try await transport.connect(to: url)
+            guard reconnectWindowID == window, connectionID == id else {
+                // The window ended or the user left meanwhile: drop the late connection.
+                if state == .disconnected { transport.disconnect() }
+                return
+            }
+            reconnectWindowID = nil
+            windowTimer.cancel()
+            retryTimer.cancel()
+            speaker.stop()
+            state = .ready
+            startReceiving(connection: id)
+            if let call = callID { self.call.setReconnecting(id: call, false) }
+            await resumeListeningIfActive()
+        } catch {
+            guard reconnectWindowID == window, connectionID == id else { return }
+            log("WebSocket reconnect failed")
+            scheduleAttempt(n + 1, window: window)
+        }
+    }
+
+    private func windowExpired(_ window: UUID) {
+        guard reconnectWindowID == window, state == .reconnecting else { return }
+        reconnectWindowID = nil
+        connectionID = UUID()
+        transport.onDisconnect = nil
+        retryTimer.cancel()
+        // Also cancels an attempt whose connect never returns.
+        transport.disconnect()
+        isConversationActive = false
+        conversationStartedAt = nil
+        state = .disconnected
+        error = .connectionLost
+        guard let id = callID else { return }
+        call.setReconnecting(id: id, false)
+        let token = UUID()
+        connectionLostID = token
+        let finish: @MainActor () -> Void = { [weak self] in
+            guard let self, self.connectionLostID == token else { return }
+            self.connectionLostID = nil
+            if self.callID == id { self.endCall(failed: true) }
+        }
+        speaker.speak(.connectionLost, completion: finish)
+        windowTimer.schedule(after: Self.connectionLostPhraseLimitSeconds) { [weak self] in
+            Task { @MainActor in
+                guard let self, self.connectionLostID == token else { return }
+                self.speaker.stop()
+                finish()
             }
         }
     }

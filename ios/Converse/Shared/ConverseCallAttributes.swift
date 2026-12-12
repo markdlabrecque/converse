@@ -5,6 +5,7 @@ import Foundation
 struct ConverseCallAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         var isMuted: Bool
+        var isReconnecting: Bool = false
     }
 
     let startedAt: Date

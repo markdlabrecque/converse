@@ -16,12 +16,21 @@ final class CarPlayScreenTests: XCTestCase {
 
     func testVoiceTitles() {
         XCTAssertEqual(CarPlayScreen.VoiceStatus.allCases.map(\.title),
-                       ["Ready", "Connecting", "Listening", "Waiting for reply", "Playing reply", "Muted"])
+                       ["Ready", "Connecting", "Listening", "Waiting for reply", "Playing reply", "Muted",
+                        "Reconnecting", "Reconnecting"])
     }
 
     func testActiveMutedWinsOverState() {
         XCTAssertEqual(screen(.playing, active: true, muted: true), .voice(.muted))
         XCTAssertEqual(screen(.ready, active: true, muted: true), .voice(.muted))
+    }
+
+    func testActiveReconnectingUnmuted() {
+        XCTAssertEqual(screen(.reconnecting, active: true), .voice(.reconnecting))
+    }
+
+    func testActiveReconnectingMutedWinsOverMutedRule() {
+        XCTAssertEqual(screen(.reconnecting, active: true, muted: true), .voice(.reconnectingMuted))
     }
 
     func testActiveReadyAndRecordingAreListening() {

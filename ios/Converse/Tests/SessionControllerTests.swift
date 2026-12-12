@@ -12,6 +12,9 @@ final class SessionControllerTests: XCTestCase {
     private var speech: FakeSpeech!
     private var timer: FakeTimer!
     private var silence: FakeTimer!
+    private var retry: FakeTimer!
+    private var window: FakeTimer!
+    private var speaker: FakeSpeaker!
     private var player: FakePlayer!
     private var call: FakeCall!
     private var session: SessionController!
@@ -24,10 +27,14 @@ final class SessionControllerTests: XCTestCase {
         speech = FakeSpeech()
         timer = FakeTimer()
         silence = FakeTimer()
+        retry = FakeTimer()
+        window = FakeTimer()
+        speaker = FakeSpeaker()
         player = FakePlayer()
         call = FakeCall()
         session = SessionController(defaults: defaults, transport: transport, recognition: speech,
                                     timer: timer, silenceTimer: silence, player: player, call: call,
+                                    retryTimer: retry, windowTimer: window, speaker: speaker,
                                     log: { [weak self] in self?.logs.append($0) })
         addTeardownBlock { [session, speech, transport, call, defaultsName] in
             await MainActor.run {
@@ -59,7 +66,8 @@ final class SessionControllerTests: XCTestCase {
         let reloaded = SessionController(defaults: defaults, transport: FakeTransport(),
                                          recognition: FakeSpeech(), timer: FakeTimer(),
                                          silenceTimer: FakeTimer(), player: FakePlayer(),
-                                         call: FakeCall())
+                                         call: FakeCall(), retryTimer: FakeTimer(),
+                                         windowTimer: FakeTimer(), speaker: FakeSpeaker())
         XCTAssertEqual(reloaded.serverURL, session.serverURL)
         XCTAssertEqual(defaults.persistentDomain(forName: defaultsName) as? [String: String],
                        [SessionController.urlDefaultsKey: session.serverURL])
@@ -202,13 +210,12 @@ final class SessionControllerTests: XCTestCase {
     func testRemoteCloseRecoveryAndStaleCallback() async {
         makeSession()
         await connect()
-        await session.startConversation()
         let oldClose = transport.onDisconnect
         oldClose?()
         XCTAssertFalse(session.isConversationActive)
         XCTAssertEqual(session.state, .disconnected)
         await session.startConversation()
-        XCTAssertEqual(speech.starts, 1)
+        XCTAssertEqual(speech.starts, 0)
         await connect()
         XCTAssertNil(session.error?.phoneText)
         XCTAssertFalse(session.isConversationActive)
@@ -217,7 +224,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertNil(session.error?.phoneText)
         await session.startConversation()
         XCTAssertEqual(session.state, .recording)
-        XCTAssertEqual(speech.starts, 2)
+        XCTAssertEqual(speech.starts, 1)
     }
 
     func testIntentionalDisconnectIgnoresLateCloseAndPreservesRecognitionError() async {
@@ -1004,11 +1011,6 @@ final class SessionControllerTests: XCTestCase {
                 test.speech.finishError = SpeechCaptureError.noFinalResult
                 await test.session.submitCapture()
             }),
-            ("send failure", { test in
-                test.transport.sendError = TestError.failed
-                await test.session.submitCapture()
-            }),
-            ("remote disconnect", { $0.transport.onDisconnect?() }),
         ]
         for (name, fail) in failures {
             makeSession()
@@ -1551,6 +1553,14 @@ final class FakeCall: ConversationCall {
         }
     }
     func end(id: UUID, failed: Bool) { ends.append(End(id: id, failed: failed)) }
+    struct Reconnecting: Equatable {
+        let id: UUID
+        let value: Bool
+    }
+    private(set) var reconnecting: [Reconnecting] = []
+    func setReconnecting(id: UUID, _ reconnecting: Bool) {
+        self.reconnecting.append(Reconnecting(id: id, value: reconnecting))
+    }
     /// The id of the nth call started, or a fresh id (that matches nothing) if there was none.
     func id(_ index: Int) -> UUID { index < starts.count ? starts[index] : UUID() }
     /// iOS ends the latest call (for example from the Phone UI or another call).
@@ -1575,12 +1585,18 @@ private final class FakeTransport: ConversationTransport {
     var connectError: Error?
     var sendError: Error?
     var holdConnect = false
+    var failNextConnects = 0
+    var receiveError: Error?
     var onConnectHeld: (() -> Void)?
     var pendingConnect: CheckedContinuation<Void, Never>?
     func connect(to url: URL) async throws {
         connects += 1
         self.url = url
         if let connectError { throw connectError }
+        if failNextConnects > 0 {
+            failNextConnects -= 1
+            throw TestError.failed
+        }
         if holdConnect {
             guard !Task.isCancelled else { throw CancellationError() }
             await withCheckedContinuation {
@@ -1592,6 +1608,7 @@ private final class FakeTransport: ConversationTransport {
     var frames: [URLSessionWebSocketTask.Message] = []
     func receive() async throws -> URLSessionWebSocketTask.Message {
         while true {
+            if let receiveError { self.receiveError = nil; throw receiveError }
             if !frames.isEmpty { return frames.removeFirst() }
             try await Task.sleep(nanoseconds: 2_000_000)
         }
@@ -1691,5 +1708,340 @@ private final class FakePlayer: ConversationPlayer {
         stops += 1
         pendingEnd?.resume(throwing: CancellationError())
         pendingEnd = nil
+    }
+}
+
+/// Records phrases and holds their completions until the test finishes them.
+@MainActor
+final class FakeSpeaker: PhraseSpeaker {
+    private(set) var phrases: [FixedPhrase] = []
+    private(set) var stops = 0
+    var onStop: (() -> Void)?
+    private var completions: [@MainActor () -> Void] = []
+    func speak(_ phrase: FixedPhrase, completion: @escaping @MainActor () -> Void) {
+        phrases.append(phrase)
+        completions.append(completion)
+    }
+    func stop() {
+        stops += 1
+        completions = []
+        onStop?()
+    }
+    /// The phrase finished playing.
+    func finishSpeaking() {
+        let pending = completions
+        completions = []
+        for completion in pending { completion() }
+    }
+}
+
+// MARK: Reconnecting
+
+extension SessionControllerTests {
+    private func settle() async { for _ in 0..<40 { await Task.yield() } }
+
+    private func startActive() async {
+        await connect()
+        await session.startConversation()
+        XCTAssertEqual(session.state, .recording)
+    }
+
+    private func dropConnection() async {
+        transport.onDisconnect?()
+        await settle()
+    }
+
+    private func fireRetry() async {
+        retry.fire()
+        await settle()
+    }
+
+    func testReconnectingStatusAndConstants() async {
+        makeSession()
+        XCTAssertEqual(SessionController.reconnectWindowSeconds, 60)
+        XCTAssertEqual(SessionController.reconnectDelays, [1, 2, 4, 8])
+        XCTAssertEqual(SessionController.connectionLostPhraseLimitSeconds, 5)
+        await startActive()
+        await dropConnection()
+        XCTAssertEqual(session.statusText, "Reconnecting")
+        call.setMuted(true)
+        XCTAssertEqual(session.statusText, "Reconnecting")
+    }
+
+    func testTransportDisconnectEntersReconnecting() async {
+        makeSession()
+        await startActive()
+        let id = call.id(0)
+        let stops = player.stops
+        let cancels = speech.cancels
+        await dropConnection()
+        XCTAssertEqual(session.state, .reconnecting)
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertNil(session.error)
+        XCTAssertTrue(call.ends.isEmpty)
+        XCTAssertEqual(call.reconnecting, [.init(id: id, value: true)])
+        XCTAssertEqual(speaker.phrases, [.reconnecting])
+        XCTAssertGreaterThan(player.stops, stops)
+        XCTAssertGreaterThan(speech.cancels, cancels)
+        XCTAssertTrue(transport.sent.isEmpty)
+        XCTAssertEqual(window.seconds, 60)
+        XCTAssertEqual(retry.seconds, 1)
+        XCTAssertEqual(transport.disconnects, 1)
+    }
+
+    func testReceiveTransportErrorEntersReconnecting() async throws {
+        makeSession()
+        await startActive()
+        transport.receiveError = URLError(.networkConnectionLost)
+        try await waitUntil("reconnecting") { self.session.state == .reconnecting }
+        XCTAssertNil(session.error)
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertEqual(call.reconnecting.map(\.value), [true])
+        XCTAssertEqual(speaker.phrases, [.reconnecting])
+    }
+
+    func testSendFailureEntersReconnecting() async {
+        makeSession()
+        await startActive()
+        transport.sendError = URLError(.networkConnectionLost)
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .reconnecting)
+        XCTAssertNil(session.error)
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertTrue(call.ends.isEmpty)
+        XCTAssertEqual(call.reconnecting.map(\.value), [true])
+        XCTAssertEqual(speaker.phrases, [.reconnecting])
+    }
+
+    func testResponseErrorStillFailsTheConversation() async throws {
+        makeSession()
+        await startActive()
+        transport.frames = [.string(#"{"type":"agent.done","chunks":1}"#)]
+        try await waitUntil("disconnected") { self.session.state == .disconnected }
+        XCTAssertEqual(session.error, .receiveFailed)
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(call.ends.map(\.failed), [true])
+        XCTAssertTrue(call.reconnecting.isEmpty)
+        XCTAssertTrue(speaker.phrases.isEmpty)
+    }
+
+    func testDropWithoutConversationBehavesAsBefore() async {
+        makeSession()
+        await connect()
+        await dropConnection()
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(session.error, .connectionLost)
+        XCTAssertTrue(call.reconnecting.isEmpty)
+        XCTAssertTrue(speaker.phrases.isEmpty)
+        XCTAssertNil(retry.action)
+    }
+
+    func testRetryDelaysAreOneTwoFourThenEight() async {
+        makeSession()
+        await startActive()
+        await dropConnection()
+        transport.failNextConnects = 100
+        var delays = [retry.seconds]
+        for _ in 0..<5 {
+            await fireRetry()
+            delays.append(retry.seconds)
+        }
+        XCTAssertEqual(delays, [1, 2, 4, 8, 8, 8])
+        XCTAssertEqual(transport.connects, 6)
+        XCTAssertEqual(transport.url?.absoluteString, session.serverURL)
+        XCTAssertEqual(session.state, .reconnecting)
+    }
+
+    func testNextAttemptIsOnlyScheduledAfterThePreviousFailed() async {
+        makeSession()
+        await startActive()
+        await dropConnection()
+        transport.holdConnect = true
+        let schedules = retry.schedules
+        await fireRetry()
+        XCTAssertEqual(transport.connects, 2)
+        XCTAssertEqual(retry.schedules, schedules)
+        transport.holdConnect = false
+        transport.pendingConnect?.resume()
+        transport.pendingConnect = nil
+        await settle()
+        XCTAssertEqual(session.state, .recording)
+    }
+
+    func testSuccessfulAttemptResumesListening() async throws {
+        makeSession()
+        await startActive()
+        let id = call.id(0)
+        await dropConnection()
+        transport.failNextConnects = 1
+        await fireRetry()
+        XCTAssertEqual(session.state, .reconnecting)
+        var startsAtStop: Int?
+        speaker.onStop = { [speech] in startsAtStop = speech?.starts }
+        await fireRetry()
+        XCTAssertEqual(startsAtStop, 1)
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertEqual(speech.starts, 2)
+        XCTAssertNil(retry.action)
+        XCTAssertNil(window.action)
+        XCTAssertEqual(call.reconnecting, [.init(id: id, value: true), .init(id: id, value: false)])
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertNil(session.error)
+        XCTAssertTrue(transport.sent.isEmpty)
+        // Receiving works again.
+        try await startReply()
+        XCTAssertEqual(player.begins, 1)
+    }
+
+    func testInterruptedTurnIsNotResentAfterReconnecting() async throws {
+        makeSession()
+        await startActive()
+        try await bargeIn()
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .waiting)
+        let sent = transport.sent
+        await dropConnection()
+        XCTAssertEqual(session.state, .reconnecting)
+        await fireRetry()
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertEqual(transport.sent, sent)
+    }
+
+    func testWindowExpiryEndsTheConversationAndSpeaksConnectionLost() async {
+        makeSession()
+        await startActive()
+        let id = call.id(0)
+        await dropConnection()
+        transport.failNextConnects = 100
+        await fireRetry()
+        window.fire()
+        await settle()
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(session.error, .connectionLost)
+        XCTAssertEqual(speaker.phrases, [.reconnecting, .connectionLost])
+        XCTAssertNil(retry.action)
+        XCTAssertEqual(call.reconnecting.last, .init(id: id, value: false))
+        XCTAssertTrue(call.ends.isEmpty)
+        XCTAssertEqual(window.seconds, 5)
+        speaker.finishSpeaking()
+        XCTAssertEqual(call.ends, [.init(id: id, failed: true)])
+        // Exactly once, and it never listens or retries.
+        window.fire()
+        speaker.finishSpeaking()
+        await settle()
+        XCTAssertEqual(call.ends.count, 1)
+        XCTAssertEqual(speech.starts, 1)
+        XCTAssertEqual(transport.connects, 2)
+        XCTAssertNil(retry.action)
+    }
+
+    func testConnectionLostPhraseLimitEndsTheCall() async {
+        makeSession()
+        await startActive()
+        let id = call.id(0)
+        await dropConnection()
+        window.fire()
+        await settle()
+        XCTAssertTrue(call.ends.isEmpty)
+        window.fire()
+        await settle()
+        XCTAssertEqual(call.ends, [.init(id: id, failed: true)])
+        speaker.finishSpeaking()
+        XCTAssertEqual(call.ends.count, 1)
+    }
+
+    func testWindowExpiryCutsOffAConnectThatNeverReturns() async {
+        makeSession()
+        await startActive()
+        await dropConnection()
+        transport.holdConnect = true
+        await fireRetry()
+        XCTAssertNotNil(transport.pendingConnect)
+        let disconnects = transport.disconnects
+        let schedules = retry.schedules
+        window.fire()
+        await settle()
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(session.error, .connectionLost)
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(speaker.phrases.last, .connectionLost)
+        XCTAssertEqual(transport.disconnects, disconnects + 1)
+        // A late success is ignored and disconnected; nothing is scheduled or listened to.
+        transport.pendingConnect?.resume()
+        transport.pendingConnect = nil
+        await settle()
+        XCTAssertEqual(transport.disconnects, disconnects + 2)
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(session.error, .connectionLost)
+        XCTAssertEqual(retry.schedules, schedules)
+        XCTAssertNil(retry.action)
+        XCTAssertEqual(speech.starts, 1)
+        XCTAssertEqual(call.reconnecting.last?.value, false)
+    }
+
+    func testEndConversationDuringReconnectingIsSilentAndImmediate() async {
+        makeSession()
+        await startActive()
+        let id = call.id(0)
+        await dropConnection()
+        transport.holdConnect = true
+        await fireRetry()
+        let stops = speaker.stops
+        session.endConversation()
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertNil(session.error)
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(call.ends, [.init(id: id, failed: false)])
+        XCTAssertGreaterThan(speaker.stops, stops)
+        XCTAssertEqual(speaker.phrases, [.reconnecting])
+        XCTAssertNil(retry.action)
+        XCTAssertNil(window.action)
+        let connects = transport.connects
+        transport.pendingConnect?.resume()
+        transport.pendingConnect = nil
+        await settle()
+        XCTAssertEqual(transport.connects, connects)
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertNil(session.error)
+        XCTAssertEqual(speech.starts, 1)
+    }
+
+    func testCallEndedByIOSDuringReconnectingStopsRetrying() async {
+        makeSession()
+        await startActive()
+        await dropConnection()
+        call.endFromSystem()
+        await settle()
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertNil(session.error)
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertTrue(call.ends.isEmpty)
+        XCTAssertEqual(speaker.phrases, [.reconnecting])
+        XCTAssertGreaterThan(speaker.stops, 0)
+        XCTAssertNil(retry.action)
+        XCTAssertNil(window.action)
+    }
+
+    func testMuteDuringReconnectingOnlyUpdatesMuteAndHoldsAfterwards() async {
+        makeSession()
+        await startActive()
+        await dropConnection()
+        call.setMuted(true)
+        await settle()
+        XCTAssertTrue(session.isMuted)
+        XCTAssertEqual(session.state, .reconnecting)
+        XCTAssertEqual(speech.starts, 1)
+        call.setMuted(false)
+        await settle()
+        XCTAssertFalse(session.isMuted)
+        XCTAssertEqual(speech.starts, 1)
+        call.setMuted(true)
+        await fireRetry()
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertTrue(session.isMuted)
+        XCTAssertEqual(speech.starts, 1)
+        XCTAssertEqual(session.statusText, "Muted")
+        XCTAssertEqual(call.reconnecting.last?.value, false)
     }
 }
