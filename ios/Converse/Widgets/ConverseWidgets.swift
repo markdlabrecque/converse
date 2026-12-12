@@ -18,7 +18,7 @@ struct ConverseCallLiveActivity: Widget {
                     .foregroundStyle(.green)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Converse").font(.headline)
-                    timer(context)
+                    status(context)
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -33,7 +33,7 @@ struct ConverseCallLiveActivity: Widget {
                     Label("Converse", systemImage: "phone.fill")
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    timer(context).monospacedDigit()
+                    status(context).monospacedDigit()
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     HStack {
@@ -52,6 +52,11 @@ struct ConverseCallLiveActivity: Widget {
                     .foregroundStyle(.green)
             }
         }
+    }
+
+    @ViewBuilder
+    private func status(_ context: ActivityViewContext<ConverseCallAttributes>) -> some View {
+        if context.state.isReconnecting { Text("Reconnecting") } else { timer(context) }
     }
 
     private func timer(_ context: ActivityViewContext<ConverseCallAttributes>) -> Text {

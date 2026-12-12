@@ -9,6 +9,7 @@ public enum CarPlayScreen: Equatable {
 
     public enum VoiceStatus: String, CaseIterable {
         case ready, connecting, listening, waiting, playing, muted
+        case reconnecting, reconnectingMuted
 
         public var title: String {
             switch self {
@@ -18,6 +19,7 @@ public enum CarPlayScreen: Equatable {
             case .waiting: return "Waiting for reply"
             case .playing: return "Playing reply"
             case .muted: return "Muted"
+            case .reconnecting, .reconnectingMuted: return "Reconnecting"
             }
         }
     }
@@ -29,13 +31,17 @@ public enum CarPlayScreen: Equatable {
     public init(state: SessionController.State, isConversationActive: Bool, isMuted: Bool,
                 hasServerAddress: Bool, error: SessionError?) {
         if isConversationActive {
+            if state == .reconnecting {
+                self = .voice(isMuted ? .reconnectingMuted : .reconnecting)
+                return
+            }
             if isMuted { self = .voice(.muted); return }
             switch state {
             case .ready, .recording: self = .voice(.listening)
             case .waiting: self = .voice(.waiting)
             case .playing: self = .voice(.playing)
-            // Reconnecting is presented by a later change. Connecting and disconnected are not
-            // reachable while a conversation is active.
+            // Connecting and disconnected are not reachable while a conversation is active.
+            // Reconnecting is handled above.
             case .connecting, .disconnected, .reconnecting: self = .voice(.listening)
             }
             return

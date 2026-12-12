@@ -73,6 +73,7 @@ struct ContentView: View {
 
     private var orbKind: StatusOrb.Kind {
         guard session.isConversationActive else { return .idle }
+        if session.state == .reconnecting { return .idle }
         if session.isMuted { return .muted }
         switch session.state {
         case .recording: return .listening(rings: !session.isPreparing && !session.isFinalizing)
@@ -91,6 +92,9 @@ struct ContentView: View {
 
     private var secondaryLine: String? {
         if session.isConversationActive {
+            if session.state == .reconnecting {
+                return "Trying to reach your server. Listening resumes when it's back."
+            }
             if session.isMuted { return "Unmute from the Live Activity on the lock screen." }
             switch session.state {
             case .recording:

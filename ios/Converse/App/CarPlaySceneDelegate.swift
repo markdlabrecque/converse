@@ -106,6 +106,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         case .waiting: "ellipsis"
         case .playing: "speaker.wave.2.fill"
         case .muted: "mic.slash.fill"
+        case .reconnecting, .reconnectingMuted: "wifi.exclamationmark"
         }
         let state = CPVoiceControlState(identifier: status.rawValue, titleVariants: [status.title],
                                         image: UIImage(systemName: symbol), repeats: false)
@@ -122,9 +123,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             return [button("mic.fill") { [weak self] in self?.startIfIdle(reason: "start button") }]
         case .connecting:
             return []
-        case .listening, .waiting, .playing, .muted:
+        case .listening, .waiting, .playing, .muted, .reconnecting, .reconnectingMuted:
             // Same CallKit requests as the Live Activity, so CallKit stays the one owner of End and Mute.
-            let muted = status == .muted
+            let muted = status == .muted || status == .reconnectingMuted
             return [
                 button(muted ? "mic.fill" : "mic.slash.fill") { ConverseApp.call.requestMute(!muted) },
                 button("phone.down.fill") { ConverseApp.call.requestEnd() },
