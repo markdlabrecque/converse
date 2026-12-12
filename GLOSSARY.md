@@ -51,5 +51,5 @@ The recognizer's committed text for an utterance, as distinct from provisional r
 _Avoid_: Partial transcript, live transcript when referring to the submitted text
 
 **Conversation history**:
-The retained user and agent messages that provide context for later replies in the session.
+The retained user and agent messages that provide context for later replies. It belongs to the phone and outlives sessions.
 _Avoid_: Transcript, audio history, conversation recording

@@ -261,12 +261,15 @@ final class ConversationTests: XCTestCase {
     @MainActor func testGatedSocketAndSynthesisOrderingAcrossTwoTurns() async throws {
         let app = try await Application.make(.testing)
         let source = GatedSynthesis()
+        let history = try temporaryHistory()
         let (attempts, feed) = AsyncStream<WriteAttempt>.makeStream()
         var writes = attempts.makeAsyncIterator()
         app.get("conversation") { _ -> Response in
             let response = Response(status: .switchingProtocols)
             response.upgrader = ConversationUpgrader { socket in
+                // A phone per connection: WireClient opens a second connection beside the test socket.
                 _ = Conversation(socket: socket, timeout: .seconds(10), agent: EchoTestAgent(),
+                    phone: UUID().uuidString.lowercased(), history: history,
                     synthesize: { _ in fatalError("must use the consumer boundary") },
                     consume: { _, consumer in try await source.produce(on: socket.eventLoop, consumer: consumer) },
                     sendFrame: { frame in
@@ -285,7 +288,7 @@ final class ConversationTests: XCTestCase {
             try await app.server.start(address: .hostname("127.0.0.1", port: 0))
             let port = try XCTUnwrap(app.http.server.shared.localAddress?.port)
             defer { feed.finish() }
-            let socket = try await TestWebSocket.connect(to: URL(string: "ws://127.0.0.1:\(port)/conversation")!)
+            let socket = try await TestWebSocket.connect(to: URL(string: "ws://127.0.0.1:\(port)/conversation?phone=\(testPhone)")!)
             let wire = try await WireClient.connect(socket)
             let watchdog = Task {
                 try await Task.sleep(nanoseconds: 20_000_000_000)
@@ -429,7 +432,8 @@ final class ConversationTests: XCTestCase {
             }) { client in
                 let closed = self.expectation(description: "Raw socket closed")
                 try await WebSocket.connect(
-                    to: client.originalRequest!.url!.absoluteString.replacingOccurrences(of: "http://", with: "ws://"),
+                    to: client.originalRequest!.url!.absoluteString.replacingOccurrences(of: "http://", with: "ws://")
+                    .replacingOccurrences(of: testPhone, with: UUID().uuidString.lowercased()),
                     on: MultiThreadedEventLoopGroup.singleton
                 ) { socket in
                     socket.onText { _, _ in XCTFail("Invalid input produced a response") }
@@ -455,7 +459,8 @@ final class ConversationTests: XCTestCase {
         try await withServer(synthesize: { _ in Data([0, 0]) }) { client in
             let completed = self.expectation(description: "Fragmented turn completed")
             try await WebSocket.connect(
-                to: client.originalRequest!.url!.absoluteString.replacingOccurrences(of: "http://", with: "ws://"),
+                to: client.originalRequest!.url!.absoluteString.replacingOccurrences(of: "http://", with: "ws://")
+                    .replacingOccurrences(of: testPhone, with: UUID().uuidString.lowercased()),
                 on: MultiThreadedEventLoopGroup.singleton
             ) { socket in
                 socket.onText { socket, text in
@@ -521,8 +526,10 @@ final class ConversationTests: XCTestCase {
     }
 
     func testOverlappingTurnClosesAndCancelsSynthesis() async throws {
+        let started = expectation(description: "Synthesis started")
         let cancelled = expectation(description: "Synthesis cancelled")
         try await withServer(synthesize: { _ in
+            started.fulfill()
             do {
                 try await Task.sleep(nanoseconds: 30_000_000_000)
                 return Data([0, 0])
@@ -530,6 +537,8 @@ final class ConversationTests: XCTestCase {
         }) { socket in
             try await socket.send(.string(self.userText("one")))
             _ = try await self.receive(socket)
+            // Synthesis starts once the turn is stored, just after agent.text.
+            await self.fulfillment(of: [started], timeout: 3)
             try await socket.send(.string(self.userText("two")))
             await self.assertClosed(socket)
         }
@@ -714,14 +723,16 @@ final class ConversationTests: XCTestCase {
         agent: any Agent = EchoTestAgent(),
         synthesize: Conversation.Synthesize? = nil,
         stream: Conversation.SynthesizeStream? = nil,
+        history: HistoryStore? = nil,
         body: (TestWebSocket) async throws -> Void
     ) async throws {
+        let history = try history ?? temporaryHistory()
         let app = try await Application.make(.testing)
         do {
-            try configure(app, turnTimeout: timeout, synthesize: synthesize, stream: stream, agent: agent)
+            try configure(app, turnTimeout: timeout, synthesize: synthesize, stream: stream, agent: agent, history: history)
             try await app.server.start(address: .hostname("127.0.0.1", port: 0))
             let port = try XCTUnwrap(app.http.server.shared.localAddress?.port)
-            let socket = try await TestWebSocket.connect(to: URL(string: "ws://127.0.0.1:\(port)/conversation")!)
+            let socket = try await TestWebSocket.connect(to: URL(string: "ws://127.0.0.1:\(port)/conversation?phone=\(testPhone)")!)
             let watchdog = Task {
                 try await Task.sleep(nanoseconds: 20_000_000_000)
                 socket.cancel(with: .goingAway, reason: nil)
@@ -754,7 +765,9 @@ private final class WireClient {
     }
 
     static func connect(_ peer: TestWebSocket) async throws -> WireClient {
+        // Its own phone identifier, so neither connection takes over the other.
         let url = peer.originalRequest!.url!.absoluteString.replacingOccurrences(of: "http://", with: "ws://")
+            .replacingOccurrences(of: testPhone, with: UUID().uuidString.lowercased())
         let (stream, continuation) = AsyncStream<[String: Any]>.makeStream()
         let socket: WebSocket = try await withCheckedThrowingContinuation { opened in
             WebSocket.connect(
