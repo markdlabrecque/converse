@@ -231,7 +231,6 @@ final class AppleSpeechCapture: SpeechCapture {
     // Kept separate from Apple's result stream so ordering can be tested
     // without permissions, speech models, or a microphone.
     func processResult(text: String, isFinal: Bool, onSpeech: () -> Void) {
-        let hadVolatile = !volatileText.isEmpty
         let previous = volatileText
         if isFinal {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -242,8 +241,14 @@ final class AppleSpeechCapture: SpeechCapture {
         }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         // A final that merely confirms the last volatile text is not new
-        // speech, so it must not extend the silence countdown.
-        if isFinal ? !hadVolatile : text != previous { onSpeech() }
+        // speech, so it must not extend the silence countdown. A final that
+        // adds or changes words is new speech.
+        if isFinal {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed != previous.trimmingCharacters(in: .whitespacesAndNewlines) { onSpeech() }
+        } else if text != previous {
+            onSpeech()
+        }
     }
 
     // Called when the result stream ends. Only finalized segments count.

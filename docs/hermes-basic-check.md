@@ -17,5 +17,8 @@
 
 - Whether to restrict the Hermes tools available to Converse.
 - Whether to send an explicit Hermes session identity.
-- Whether to change the iPhone's silence timeout.
 - Whether to add a best-effort stop request to Hermes.
+
+## Decided
+
+- The iPhone's silence timeout is 4.0 seconds ([#137](https://github.com/markdlabrecque/converse/issues/137)).

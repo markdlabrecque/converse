@@ -708,8 +708,39 @@ final class SessionControllerTests: XCTestCase {
         // No speech yet: no silence countdown, so nothing can submit.
         XCTAssertNil(silence.action)
         speech.onSpeech?()
-        XCTAssertEqual(silence.seconds, 2.5)
+        XCTAssertEqual(silence.seconds, 4.0)
         XCTAssertNotNil(silence.action)
+        session.disconnect()
+    }
+
+    func testSilenceSubmitLogsOneContentFreeNotice() async {
+        makeSession()
+        await connect()
+        speech.text = "secret words"
+        await session.startConversation()
+        speech.onSpeech?()
+        let sent = expectation(description: "Silence sends a frame")
+        transport.onSend = { sent.fulfill() }
+        silence.fire()
+        await fulfillment(of: [sent], timeout: 2)
+        let submitted = notices.filter { $0.hasPrefix("Capture submitted") }
+        XCTAssertEqual(submitted, ["Capture submitted: silence, 12 UTF-8 bytes"])
+        XCTAssertTrue((notices + logs).allSatisfy { !$0.contains("secret") })
+        session.disconnect()
+    }
+
+    func testCaptureLimitSubmitLogsContentFreeNotice() async {
+        makeSession()
+        await connect()
+        speech.text = "secret words"
+        await session.startConversation()
+        let sent = expectation(description: "Capture limit sends a frame")
+        transport.onSend = { sent.fulfill() }
+        timer.fire()
+        await fulfillment(of: [sent], timeout: 2)
+        let submitted = notices.filter { $0.hasPrefix("Capture submitted") }
+        XCTAssertEqual(submitted, ["Capture submitted: capture limit, 12 UTF-8 bytes"])
+        XCTAssertTrue((notices + logs).allSatisfy { !$0.contains("secret") })
         session.disconnect()
     }
 
