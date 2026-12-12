@@ -29,7 +29,7 @@ final class WebSocketTransportTests: XCTestCase {
         transport.onDisconnect = { productionCallback(); disconnected.fulfill() }
         await fulfillment(of: [disconnected], timeout: 3)
         XCTAssertEqual(controller.state, .disconnected)
-        XCTAssertEqual(controller.errorMessage, "The connection to the server failed. Connect again to start a new conversation.")
+        XCTAssertEqual(controller.error?.phoneText, "The connection to the server failed. Connect again to start a new conversation.")
         XCTAssertEqual(speech.cancels, 1)
         XCTAssertTrue(timer.cancelled)
         await controller.submitCapture()
