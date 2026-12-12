@@ -34,9 +34,9 @@ public enum CarPlayScreen: Equatable {
             case .ready, .recording: self = .voice(.listening)
             case .waiting: self = .voice(.waiting)
             case .playing: self = .voice(.playing)
-            // Not reachable today: an active conversation is never connecting or disconnected,
-            // because a dropped connection ends the conversation.
-            case .connecting, .disconnected: self = .voice(.listening)
+            // Reconnecting is presented by a later change. Connecting and disconnected are not
+            // reachable while a conversation is active.
+            case .connecting, .disconnected, .reconnecting: self = .voice(.listening)
             }
             return
         }

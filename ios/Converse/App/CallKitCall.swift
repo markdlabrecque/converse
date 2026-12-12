@@ -24,6 +24,8 @@ final class CallKitCall: NSObject, ConversationCall, CXProviderDelegate {
     private var activationDeadline: Task<Void, Never>?
     /// Lock-screen and Dynamic Island controls for the current call.
     private var activity: Activity<ConverseCallAttributes>?
+    private var isMuted = false
+    private var isReconnecting = false
 
     /// Logged by domain and code, so a timeout is told apart from a CallKit refusal.
     private enum CallError: Int, CustomNSError {
@@ -135,6 +137,8 @@ final class CallKitCall: NSObject, ConversationCall, CXProviderDelegate {
         provider.reportCall(with: id, updated: update)
         provider.reportOutgoingCall(with: id, startedConnectingAt: nil)
         provider.reportOutgoingCall(with: id, connectedAt: nil)
+        isMuted = false
+        isReconnecting = false
         startActivity()
     }
 
@@ -153,6 +157,18 @@ final class CallKitCall: NSObject, ConversationCall, CXProviderDelegate {
             // The call never depends on the Live Activity.
             CallControls.log.error("Live Activity not started: \(String(describing: error), privacy: .public)")
         }
+    }
+
+    func setReconnecting(id: UUID, _ reconnecting: Bool) {
+        guard currentID == id else { return }
+        isReconnecting = reconnecting
+        updateActivity()
+    }
+
+    private func updateActivity() {
+        guard let activity else { return }
+        let state = ConverseCallAttributes.ContentState(isMuted: isMuted, isReconnecting: isReconnecting)
+        Task { await activity.update(.init(state: state, staleDate: nil)) }
     }
 
     private func endActivity() {
@@ -241,10 +257,8 @@ final class CallKitCall: NSObject, ConversationCall, CXProviderDelegate {
         MainActor.assumeIsolated {
             action.fulfill()
             onMuteChanged?(action.callUUID, action.isMuted)
-            if let activity {
-                let state = ConverseCallAttributes.ContentState(isMuted: action.isMuted)
-                Task { await activity.update(.init(state: state, staleDate: nil)) }
-            }
+            isMuted = action.isMuted
+            updateActivity()
         }
     }
 
