@@ -158,7 +158,7 @@ This is an ongoing smoke checklist, not a replacement for full [Slice 4 acceptan
 
 ## CarPlay
 
-Converse has a CarPlay voice-based conversation scene ([#119](https://github.com/markdlabrecque/converse/issues/119)); see the [README's CarPlay section](../ios/Converse/README.md#carplay). Nothing below has been run; every row is Pending until the owner records a result.
+Converse has a CarPlay voice-based conversation scene ([#119](https://github.com/markdlabrecque/converse/issues/119)); see the [README's CarPlay section](../ios/Converse/README.md#carplay). Rows A1–A3 and parts of B1 and B7 were run by the coding agent in CarPlay Simulator on December 11, 2026; every other row is Pending until the owner records a result.
 
 Setup for a device build:
 
@@ -171,20 +171,20 @@ Setup for a device build:
 
 ### CarPlay checklist (#119)
 
-Record the date, Xcode version, iPhone and iOS version, and SHA for each row. Evidence is the kind of evidence a result rests on: source-derived, simulator-observed or device-observed. Only the owner changes a row from Pending.
+Record the date, Xcode version, iPhone and iOS version, and SHA for each row. Evidence is the kind of evidence a result rests on: source-derived, simulator-observed or device-observed. Rows marked agent-observed were run by the coding agent at the owner's request on branch `markdlabrecque/carplay-screen` at `4de29b3`, with a local, uncommitted change that removed the presented fallback for A2, A3, B1 and B7; only the owner changes any other row from Pending.
 
 | # | Step | Expected | Evidence | Result |
 | --- | --- | --- | --- | --- |
-| A1 | Build for a connected iPhone with the manual profiles installed. | The signed device build succeeds. | Pending | Pending |
-| A2 | Run on the iPhone and open CarPlay Simulator from Device Hub. | Converse appears on the CarPlay Simulator home screen. | Pending | Pending |
-| A3 | Tap Converse and read the `Voice control as root:` log line. | The line says whether the voice template was the root or was presented; the result decides which path to delete. | Pending | Pending |
-| B1 | Tap Converse on the CarPlay screen. | The voice template is visible. Note `Voice control as root: true` or the fallback. A conversation starts without a further tap. Status goes Connecting, then Listening. | Pending | Pending |
+| A1 | Build for a connected iPhone with the manual profiles installed. | The signed device build succeeds. | Build run by the agent: `xcodebuild -destination 'generic/platform=iOS' build`; `codesign -d --entitlements` shows `com.apple.developer.carplay-voice-based-conversation` true, team `QS946Z5WWB`, `com.markdlabrecque.converse` | Pass, December 11, 2026 |
+| A2 | Run on the iPhone and open CarPlay Simulator from Device Hub. | Converse appears on the CarPlay Simulator home screen. | Simulator-observed: December 11, 2026, Xcode 27.2 (27B52), CarPlay Simulator from Device Hub, iPhone 17 on iOS 27.2.1 (connected, unlocked), agent-observed | Pass |
+| A3 | Tap Converse with a server address saved. | CarPlay accepts the voice control template as the root (log line `Voice control as root: true`). | Simulator-observed: December 11, 2026, Xcode 27.2 (27B52), CarPlay Simulator from Device Hub, iPhone 17 on iOS 27.2.1 (connected, unlocked), agent-observed. Seen on screen with a local build that had no presented fallback (the iPhone log was not readable without root); the voice template showed Connecting. The presented path was then deleted | Pass |
+| B1 | Tap Converse on the CarPlay screen. | The voice template is visible. A conversation starts without a further tap. Status goes Connecting, then Listening. | Simulator-observed for the first part: December 11, 2026, Xcode 27.2 (27B52), CarPlay Simulator from Device Hub, iPhone 17 on iOS 27.2.1 (connected, unlocked), agent-observed, server address unreachable, phone app in the foreground. The voice template appeared and showed Connecting with no further tap. Listening not seen: no server was running | Partial: Connecting Pass, Listening Pending |
 | B2 | While Listening, look at the CarPlay screen. | Note whether CarPlay shows its own call screen, banner or call indicator on top of the voice template, and whether the voice template stays visible. | Pending | Pending |
 | B3 | Look for End and Mute on the CarPlay screen. | The voice screen shows End and Mute action buttons, and both work. | Pending | Pending |
 | B4 | Mute and unmute from the phone's Live Activity. | CarPlay shows Muted, then Listening. | Pending | Pending |
 | B5 | End from the phone's Live Activity, or the call controls. | CarPlay shows Ready with a Start button. The microphone indicator goes away. | Pending | Pending |
 | B6 | Speak a short turn and let the reply play. | Listening, Waiting for reply, Playing reply, Listening are all shown. Note any status skipped (rate limit). | Pending | Pending |
-| B7 | In Settings, clear the server address, then reopen Converse on CarPlay. | Setup screen with "Converse isn't set up yet". | Pending | Pending |
+| B7 | In Settings, clear the server address, then reopen Converse on CarPlay. | Setup screen with "Converse isn't set up yet". | Simulator-observed with a fresh install that never had an address (not by clearing it in Settings): December 11, 2026, Xcode 27.2 (27B52), CarPlay Simulator from Device Hub, iPhone 17 on iOS 27.2.1 (connected, unlocked), agent-observed | Pass for a fresh install; clearing in Settings Pending |
 | B8 | Stop the server and tap Converse on CarPlay. | Error screen with "Converse could not reach your server." and Try again. | Pending | Pending |
 | B9 | Lock the iPhone (device only), then tap Converse on CarPlay. | Note whether the call starts and listening begins. Console: `Start from CarPlay (connect): accepted...` or `unavailable`. | Pending | Pending |
 | B10 | With Converse last on the CarPlay screen, disconnect CarPlay and reconnect it. | Converse may reopen by itself but must not start listening with no tap. Listening here is a guardrail problem. | Pending | Pending |

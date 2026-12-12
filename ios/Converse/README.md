@@ -48,7 +48,7 @@ These behaviours are implemented and covered by controller tests with a fake cal
 
 Converse has a CarPlay voice-based conversation scene with three screens: setup (when no server address is saved), the voice screen, and an error screen with Try again. The voice screen shows the status (Ready with a Start button, Connecting, Listening, Muted, Waiting for reply, Playing reply). Tapping Converse on the CarPlay screen, or its Start button, starts a conversation. STRATEGY.md holds that connecting CarPlay alone must never start listening; checklist row B10 checks whether CarPlay relaunches Converse by itself and, if it does, the start-on-open is dropped. End and Mute go through the same CallKit call as on the phone. There is no transcript or reply text on CarPlay; only status, setup and error lines.
 
-CarPlay needs the `com.apple.developer.carplay-voice-based-conversation` entitlement and a manually installed provisioning profile; automatic signing does not install the app in CarPlay. Setup and the verification checklist, which is all Pending, are in [`docs/development.md`](../../docs/development.md#carplay).
+CarPlay needs the `com.apple.developer.carplay-voice-based-conversation` entitlement and a manually installed provisioning profile; automatic signing does not install the app in CarPlay. Setup and the verification checklist (a few rows observed in CarPlay Simulator, the rest Pending) are in [`docs/development.md`](../../docs/development.md#carplay).
 
 ## Start with the Action Button
 

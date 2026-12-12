@@ -8,12 +8,8 @@ import UIKit
 /// the voice control template, a not-set-up screen and an error screen, each installed as the
 /// root (depth 1). Opening Converse on the CarPlay screen counts as an explicit start.
 ///
-/// Voice control as root: the CarPlay SDK headers (CPInterfaceController.h) list
-/// CPVoiceControlTemplate as a supported type for presentTemplate and for the overlay call,
-/// but setRootTemplate documents no supported types and says nothing about voice control as
-/// root. So the root install is tried first, and if CarPlay refuses it the voice template is
-/// presented over an information root. Both paths stay until the on-device checklist shows
-/// which one to delete; the `Voice control as root: true|false` log line reports the result.
+/// The voice control template is installed as the root, not presented: CarPlay Simulator
+/// (Xcode 27.2, iPhone 17 on iOS 27.2.1) accepted it as the root on December 11, 2026.
 @MainActor
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     private static let log = Logger(subsystem: "com.markdlabrecque.converse", category: "carplay")
@@ -22,8 +18,6 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var observation: AnyCancellable?
     private var shown: CarPlayScreen?
     private var voiceTemplate: CPVoiceControlTemplate?
-    /// Whether CarPlay accepted the voice control template as the root.
-    private var voiceIsRoot = true
 
     private var session: SessionController { ConverseApp.session }
 
@@ -89,40 +83,16 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private func showVoice(_ status: CarPlayScreen.VoiceStatus, on controller: CPInterfaceController) {
         let template = CPVoiceControlTemplate(voiceControlStates: CarPlayScreen.VoiceStatus.allCases.map(voiceState))
         voiceTemplate = template
-        if voiceIsRoot {
-            controller.setRootTemplate(template, animated: false) { [weak self] ok, error in
-                guard let self else { return }
-                Self.log.notice("Voice control as root: \(ok, privacy: .public) \(String(describing: error), privacy: .public)")
-                if ok {
-                    template.activateVoiceControlState(withIdentifier: status.rawValue)
-                } else {
-                    // Fallback: a plain root with the voice template presented over it.
-                    self.voiceIsRoot = false
-                    self.showVoice(status, on: controller)
-                }
-            }
-        } else {
-            let root = information(title: "Converse", detail: "Voice conversation", actions: [])
-            controller.setRootTemplate(root, animated: false) { _, _ in
-                controller.presentTemplate(template, animated: false) { ok, error in
-                    Self.log.notice("Voice control presented: \(ok, privacy: .public) \(String(describing: error), privacy: .public)")
-                    if ok { template.activateVoiceControlState(withIdentifier: status.rawValue) }
-                }
-            }
+        controller.setRootTemplate(template, animated: false) { ok, error in
+            Self.log.notice("Voice control as root: \(ok, privacy: .public) \(String(describing: error), privacy: .public)")
+            if ok { template.activateVoiceControlState(withIdentifier: status.rawValue) }
         }
     }
 
     private func setRoot(_ template: CPTemplate, on controller: CPInterfaceController) {
         voiceTemplate = nil
-        let replace = {
-            controller.setRootTemplate(template, animated: false) { ok, error in
-                Self.log.notice("Root \(type(of: template), privacy: .public): \(ok, privacy: .public) \(String(describing: error), privacy: .public)")
-            }
-        }
-        if controller.presentedTemplate != nil {
-            controller.dismissTemplate(animated: false) { _, _ in replace() }
-        } else {
-            replace()
+        controller.setRootTemplate(template, animated: false) { ok, error in
+            Self.log.notice("Root \(type(of: template), privacy: .public): \(ok, privacy: .public) \(String(describing: error), privacy: .public)")
         }
     }
 
