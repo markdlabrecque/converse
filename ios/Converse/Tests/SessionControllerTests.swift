@@ -1451,6 +1451,74 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertFalse(session.isConversationActive)
         XCTAssertEqual(call.ends, [FakeCall.End(id: oldID, failed: false)])
     }
+
+    func testConversationStartedAtLifecycle() async {
+        makeSession()
+        await connect()
+        XCTAssertNil(session.conversationStartedAt)
+        let before = Date()
+        await session.startConversation()
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertNotNil(session.conversationStartedAt)
+        XCTAssertGreaterThanOrEqual(session.conversationStartedAt!, before)
+        session.endConversation()
+        XCTAssertNil(session.conversationStartedAt)
+    }
+
+    func testConversationStartedAtClearsWhenCallEnds() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        XCTAssertNotNil(session.conversationStartedAt)
+        call.endFromSystem()
+        XCTAssertNil(session.conversationStartedAt)
+    }
+
+    func testConversationStartedAtClearsOnCaptureFailure() async {
+        makeSession()
+        await connect()
+        speech.startError = TestError.failed
+        await session.startConversation()
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertNil(session.conversationStartedAt)
+    }
+
+    func testConversationStartedAtClearsOnDisconnect() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        XCTAssertNotNil(session.conversationStartedAt)
+        session.disconnect()
+        XCTAssertNil(session.conversationStartedAt)
+    }
+
+    func testHasServerAddress() {
+        makeSession()
+        session.serverURL = SessionController.exampleURL
+        XCTAssertFalse(session.hasServerAddress)
+        session.serverURL = ""
+        XCTAssertFalse(session.hasServerAddress)
+        session.serverURL = "  \n "
+        XCTAssertFalse(session.hasServerAddress)
+        session.serverURL = "ws://100.64.0.12:8080/conversation"
+        XCTAssertTrue(session.hasServerAddress)
+    }
+
+    func testServerDisplayName() {
+        makeSession()
+        session.serverURL = "ws://100.64.0.12:8080/conversation"
+        XCTAssertEqual(session.serverDisplayName, "100.64.0.12:8080")
+        session.serverURL = "wss://example.com/conversation"
+        XCTAssertEqual(session.serverDisplayName, "example.com")
+        session.serverURL = "http://example.com:80/x"
+        XCTAssertNil(session.serverDisplayName)
+        session.serverURL = "not a url"
+        XCTAssertNil(session.serverDisplayName)
+        session.serverURL = SessionController.exampleURL
+        XCTAssertNil(session.serverDisplayName)
+        session.serverURL = ""
+        XCTAssertNil(session.serverDisplayName)
+    }
 }
 
 private enum TestError: Error { case failed }

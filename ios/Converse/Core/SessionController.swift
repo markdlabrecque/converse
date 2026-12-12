@@ -93,11 +93,28 @@ public final class SessionController: ObservableObject {
     @Published public var serverURL: String {
         didSet { defaults.set(serverURL, forKey: Self.urlDefaultsKey) }
     }
+    /// True when `serverURL` holds something other than the placeholder or blank text.
+    public var hasServerAddress: Bool {
+        let v = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !v.isEmpty && v != Self.exampleURL
+    }
+
+    /// `host` or `host:port` for a ws/wss `serverURL`; nil when it is not a valid one.
+    public var serverDisplayName: String? {
+        let v = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: v), let scheme = url.scheme?.lowercased(),
+              scheme == "ws" || scheme == "wss",
+              let host = url.host, !host.isEmpty else { return nil }
+        if let port = url.port { return "\(host):\(port)" }
+        return host
+    }
     @Published public private(set) var state: State = .disconnected
     @Published public private(set) var isFinalizing = false
     /// True from Start conversation (once iOS has started the call) until End conversation,
     /// the call ending, a capture failure or disconnect.
     @Published public private(set) var isConversationActive = false
+    /// When the current conversation became active; nil whenever `isConversationActive` is false.
+    @Published public private(set) var conversationStartedAt: Date?
     /// True while permissions and the speech model are being prepared.
     @Published public private(set) var isPreparing = false
     /// Latest user-visible error. Never contains transcript text.
@@ -229,6 +246,7 @@ public final class SessionController: ObservableObject {
         isFinalizing = false
         isPreparing = false
         isConversationActive = false
+        conversationStartedAt = nil
         state = .disconnected
         clearReply()
         receiver?.cancel()
@@ -308,6 +326,7 @@ public final class SessionController: ObservableObject {
             return
         }
         isConversationActive = true
+        conversationStartedAt = Date()
         await resumeListeningIfActive()
     }
 
@@ -423,6 +442,7 @@ public final class SessionController: ObservableObject {
         endCall(failed: false)
         guard isConversationActive else { return }
         isConversationActive = false
+        conversationStartedAt = nil
         cancelOverlapCapture()
         heldText = nil
         if let reply, !reply.networkFinished {
@@ -485,6 +505,7 @@ public final class SessionController: ObservableObject {
         // A failing recognizer must not retry in a loop.
         endCall(failed: true)
         isConversationActive = false
+        conversationStartedAt = nil
         captureID = nil
         overlapCaptureID = nil
         heldText = nil
