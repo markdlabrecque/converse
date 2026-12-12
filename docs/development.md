@@ -168,6 +168,14 @@ When the connection drops during a conversation, Converse shows Reconnecting for
 | Mute during Reconnecting | Tap Mute while Reconnecting: the title stays Reconnecting; after recovery the conversation is still muted | Pending |
 | CarPlay shows Reconnecting during a drop | With CarPlay connected, cut the phone's network: the voice screen shows Reconnecting with Mute/Unmute and End buttons, then returns to Listening on recovery | Pending |
 
+### Connect timeout checklist (#124)
+
+A first connection that never answers is abandoned after 15 seconds ([#124](https://github.com/markdlabrecque/converse/issues/124)). The controller rule is unit-tested; the row below needs a physical iPhone. Record date, SHA, iPhone/iOS and who observed each result. Only the owner changes a row from Pending.
+
+| Check | Expected outcome | Result |
+| --- | --- | --- |
+| Start against an address that never answers | Set the server address to one that silently drops packets (for example ws://10.255.255.1:8080/conversation), tap Start (and Try again on CarPlay): Connecting for about 15 seconds, then the phone shows the could-not-connect error and CarPlay shows Converse could not reach your server with Try again; nothing retries | Pending |
+
 ## CarPlay
 
 Converse has a CarPlay voice-based conversation scene ([#119](https://github.com/markdlabrecque/converse/issues/119)); see the [README's CarPlay section](../ios/Converse/README.md#carplay). The coding agent ran the rows it could in CarPlay Simulator on December 11, 2026; rows that need speech, the lock screen or a car stay Pending until the owner records a result.
