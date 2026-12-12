@@ -179,6 +179,14 @@ A first connection that never answers is abandoned after 15 seconds ([#124](http
 | --- | --- | --- |
 | Start against an address that never answers | Set the server address to one that silently drops packets (for example ws://10.255.255.1:8080/conversation), tap Start (and Try again on CarPlay): Connecting for about 15 seconds, then the phone shows the could-not-connect error and CarPlay shows Converse could not reach your server with Try again; nothing retries | Pending |
 
+### Heartbeat checklist (#132)
+
+Any frame received from the server, or a pong, counts as proof the connection is alive; the connection is dropped only after 20 seconds of silence ([#132](https://github.com/markdlabrecque/converse/issues/132)). The timing rules are unit-tested with a fake clock; the row below needs a physical iPhone. Record date, SHA, iPhone/iOS and who observed each result. Only the owner changes a row from Pending.
+
+| Check | Expected outcome | Result |
+| --- | --- | --- |
+| Long reply over cellular | With Wi-Fi off, ask for a long reply and let it play to the end: the conversation does not drop or show Reconnecting | Pending |
+
 ## CarPlay
 
 Converse has a CarPlay voice-based conversation scene ([#119](https://github.com/markdlabrecque/converse/issues/119)); see the [README's CarPlay section](../ios/Converse/README.md#carplay). The coding agent ran the rows it could in CarPlay Simulator on December 11, 2026; rows that need speech, the lock screen or a car stay Pending until the owner records a result.
