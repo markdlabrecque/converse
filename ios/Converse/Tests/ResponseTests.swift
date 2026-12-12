@@ -766,7 +766,8 @@ private final class ResponsePlayer: ConversationPlayer {
     var onFailure: (() -> Void)?
     var onEnqueue: (() -> Void)?
     var onEnd: (() -> Void)?
-    func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void) throws {
+    func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
+                     onRouteChange: @escaping () -> Void) throws {
         begins += 1
         drained = false
         self.onStarted = onStarted

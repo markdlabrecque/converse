@@ -187,6 +187,14 @@ Any frame received from the server, or a pong, counts as proof the connection is
 | --- | --- | --- |
 | Long reply over cellular | With Wi-Fi off, ask for a long reply and let it play to the end: the conversation does not drop or show Reconnecting | Pending |
 
+### Audio route checklist (#133)
+
+When the audio route changes during a reply (Bluetooth headphones or a car's audio turning off or on), Converse drops the rest of that reply and keeps listening; the call and connection stay ([#133](https://github.com/markdlabrecque/converse/issues/133)). The controller rules are unit-tested with a fake player; the row below needs a physical iPhone. Record date, SHA, iPhone/iOS and who observed each result. Only the owner changes a row from Pending.
+
+| Check | Expected outcome | Result |
+| --- | --- | --- |
+| Route change during a reply | Turn Bluetooth headphones or the car's audio off and on during a reply: the reply stops, nothing is spoken and no error shows, and the conversation continues with listening | Pending |
+
 ## CarPlay
 
 Converse has a CarPlay voice-based conversation scene ([#119](https://github.com/markdlabrecque/converse/issues/119)); see the [README's CarPlay section](../ios/Converse/README.md#carplay). The coding agent ran the rows it could in CarPlay Simulator on December 11, 2026; rows that need speech, the lock screen or a car stay Pending until the owner records a result.
