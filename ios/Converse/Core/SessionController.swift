@@ -72,14 +72,17 @@ public protocol CaptureTimer: AnyObject {
 }
 
 /// Plays 24 kHz mono signed 16-bit little-endian PCM as it arrives.
-/// `beginStream(onStarted:onFailure:)` once, `enqueue(pcm:)` for each chunk, then `endStream()`, which returns only
+/// `beginStream(onStarted:onFailure:onRouteChange:)` once, `enqueue(pcm:)` for each chunk, then `endStream()`, which returns only
 /// after every enqueued chunk has played. `beginStream` and `enqueue` throw if playback cannot
 /// run or has been interrupted. `stop()` discards queued audio and makes a pending
 /// `endStream()` throw `CancellationError`.
 @MainActor
 public protocol ConversationPlayer: AnyObject {
     /// Start means the node started, not first enqueue. Failure is delivered even before EOF.
-    func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void) throws
+    /// `onRouteChange`: the audio route changed (headphones or Bluetooth on or off). The stream
+    /// is over and the player is stopped; the conversation continues with the next reply.
+    func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
+                     onRouteChange: @escaping () -> Void) throws
     func enqueue(pcm: Data) throws
     func endStream() async throws
     func stop()
@@ -547,6 +550,32 @@ public final class SessionController: ObservableObject {
         speechDetected(capture: id)
     }
 
+    /// The audio route changed during a reply: drop the rest of it like a barge-in and keep
+    /// the call. Nothing is spoken and no error is shown.
+    private func playbackRouteChanged() async {
+        guard state == .waiting || state == .playing, let current = reply, !current.interrupted else { return }
+        log("Audio route changed during a reply")
+        reply?.interrupted = true
+        let pending = playback
+        playback = nil
+        pending?.cancel()
+        if current.networkFinished {
+            clearReply()
+        } else {
+            player.stop()
+        }
+        if let id = overlapCaptureID, captureID == id {
+            overlapCaptureID = nil
+            state = .recording
+            isFinalizing = false
+            isPreparing = false
+            scheduleCaptureLimit(capture: id)
+        } else {
+            state = .ready
+            await resumeListeningIfActive()
+        }
+    }
+
     private func scheduleCaptureLimit(capture id: UUID) {
         timer.schedule(after: Self.captureLimitSeconds) { [weak self] in
             Task { @MainActor in
@@ -764,6 +793,14 @@ public final class SessionController: ObservableObject {
                                     guard let self, self.connectionID == connection,
                                           self.reply?.id == id else { return }
                                     self.playbackFailed()
+                                }, onRouteChange: { [weak self] in
+                                    guard let self, self.connectionID == connection,
+                                          self.reply?.id == id else { return }
+                                    Task { @MainActor [weak self] in
+                                        guard let self, self.connectionID == connection,
+                                              self.reply?.id == id else { return }
+                                        await self.playbackRouteChanged()
+                                    }
                                 })
                             }
                             guard self.reply?.id == id else { return }
