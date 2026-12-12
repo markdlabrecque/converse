@@ -158,15 +158,15 @@ This is an ongoing smoke checklist, not a replacement for full [Slice 4 acceptan
 
 ### Reconnect checklist (#123)
 
-When the connection drops during a conversation, Converse shows Reconnecting for up to 60 seconds ([#123](https://github.com/markdlabrecque/converse/issues/123)). Controller rules and CarPlay mapping are unit-tested; the rows below need a physical iPhone. Record date, SHA, iPhone/iOS and who observed each result. Only the owner changes a row from Pending.
+When the connection drops during a conversation, Converse shows Reconnecting for up to 60 seconds ([#123](https://github.com/markdlabrecque/converse/issues/123)). Controller rules and CarPlay mapping are unit-tested; the rows below need a physical iPhone. Drop the connection on the phone side, by turning its network off; the server is left running. Record date, SHA, iPhone/iOS and who observed each result. Only the owner changes a row from Pending.
 
 | Check | Expected outcome | Result |
 | --- | --- | --- |
-| Drop and recovery within 60 seconds | Stop the server mid-conversation, then restart it within 60 seconds: the main screen and Live Activity show Reconnecting with a still orb, "Reconnecting" is spoken once, then listening resumes | Pending |
-| Drop past 60 seconds | Keep the server down for more than 60 seconds: "Connection lost" is spoken, the call and Live Activity end and the screen shows an error; nothing retries until you start again | Pending |
+| Drop and recovery within 60 seconds | Mid-conversation, cut the phone's network (Airplane Mode, or Wi-Fi off with cellular data off), then restore it within 60 seconds: the main screen and Live Activity show Reconnecting with a still orb, "Reconnecting" is spoken once, then listening resumes | Pending |
+| Drop past 60 seconds | Keep the phone's network off for more than 60 seconds: "Connection lost" is spoken, the call and Live Activity end and the screen shows an error; nothing retries until you start again | Pending |
 | End during Reconnecting | Tap End (main screen or Live Activity) while Reconnecting: the conversation and call end and no retry continues | Pending |
 | Mute during Reconnecting | Tap Mute while Reconnecting: the title stays Reconnecting; after recovery the conversation is still muted | Pending |
-| CarPlay shows Reconnecting during a drop | With CarPlay connected, drop the server: the voice screen shows Reconnecting with Mute/Unmute and End buttons, then returns to Listening on recovery | Pending |
+| CarPlay shows Reconnecting during a drop | With CarPlay connected, cut the phone's network: the voice screen shows Reconnecting with Mute/Unmute and End buttons, then returns to Listening on recovery | Pending |
 
 ## CarPlay
 
