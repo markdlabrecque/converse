@@ -6,7 +6,8 @@ import UIKit
 
 /// CarPlay scene for the voice-based conversational category. Three templates at most:
 /// the voice control template, a not-set-up screen and an error screen, each installed as the
-/// root (depth 1). Opening Converse on the CarPlay screen counts as an explicit start.
+/// root (depth 1). Only the Ready screen's Start button and the error screen's Try again start a
+/// conversation; opening Converse on CarPlay does not.
 ///
 /// The voice control template is installed as the root, not presented: CarPlay Simulator
 /// (Xcode 27.2, iPhone 17 on iOS 27.2.1) accepted it as the root on December 11, 2026.
@@ -17,7 +18,6 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var interfaceController: CPInterfaceController?
     private var observation: AnyCancellable?
     private var shown: CarPlayScreen?
-    private var voiceTemplate: CPVoiceControlTemplate?
 
     private var session: SessionController { ConverseApp.session }
 
@@ -30,16 +30,15 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.render() }
         render()
-        // Tapping Converse on CarPlay is the explicit start.
-        startIfIdle(reason: "connect")
+        // Connecting never starts listening: CarPlay Simulator reopened Converse by itself when
+        // CarPlay reconnected, so only the Start button (or Try again) starts a conversation.
     }
 
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene,
-                                  didDisconnect interfaceController: CPInterfaceController) {
+                                  didDisconnectInterfaceController interfaceController: CPInterfaceController) {
         Self.log.notice("CarPlay disconnected")
         observation = nil
         self.interfaceController = nil
-        voiceTemplate = nil
         shown = nil
         // The conversation is left running; the phone's call UI still offers End.
     }
@@ -58,39 +57,37 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         guard let interfaceController else { return }
         let screen = CarPlayScreen(session)
         guard screen != shown else { return }
-        let previous = shown
         shown = screen
+        Self.log.notice("Screen \(String(describing: screen), privacy: .public)")
         switch screen {
         case .voice(let status):
-            if case .voice = previous, let voiceTemplate {
-                // Rate-limited by CarPlay: rapid changes can be dropped.
-                voiceTemplate.activateVoiceControlState(withIdentifier: status.rawValue)
-            } else {
-                showVoice(status, on: interfaceController)
-            }
+            showVoice(status, on: interfaceController)
         case .notSetUp:
             setRoot(information(title: "Converse", detail: CarPlayScreen.notSetUpText, actions: []),
                     on: interfaceController)
         case .error(let error):
             let retry = CPTextButton(title: "Try again", textStyle: .confirm) { [weak self] _ in
-                self?.startIfIdle(reason: "retry")
+                // CarPlay may call button handlers off the main thread.
+                Task { @MainActor in self?.startIfIdle(reason: "retry") }
             }
             setRoot(information(title: "Conversation ended", detail: error.carPlayText, actions: [retry]),
                     on: interfaceController)
         }
     }
 
+    /// Installs a new voice control template, holding only the current status, for every status
+    /// change (still depth 1). On CarPlay Simulator `activateVoiceControlState` was unreliable: CarPlay
+    /// rate-limits it, and after the first change it left Connecting, Listening or the template's
+    /// first state on screen while the phone showed Listening or Muted. A template with one state
+    /// needs no activation.
     private func showVoice(_ status: CarPlayScreen.VoiceStatus, on controller: CPInterfaceController) {
-        let template = CPVoiceControlTemplate(voiceControlStates: CarPlayScreen.VoiceStatus.allCases.map(voiceState))
-        voiceTemplate = template
+        let template = CPVoiceControlTemplate(voiceControlStates: [voiceState(status)])
         controller.setRootTemplate(template, animated: false) { ok, error in
-            Self.log.notice("Voice control as root: \(ok, privacy: .public) \(String(describing: error), privacy: .public)")
-            if ok { template.activateVoiceControlState(withIdentifier: status.rawValue) }
+            Self.log.notice("Voice control as root (\(status.rawValue, privacy: .public)): \(ok, privacy: .public) \(String(describing: error), privacy: .public)")
         }
     }
 
     private func setRoot(_ template: CPTemplate, on controller: CPInterfaceController) {
-        voiceTemplate = nil
         controller.setRootTemplate(template, animated: false) { ok, error in
             Self.log.notice("Root \(type(of: template), privacy: .public): \(ok, privacy: .public) \(String(describing: error), privacy: .public)")
         }
@@ -137,7 +134,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     private func button(_ symbol: String, action: @escaping @MainActor () -> Void) -> CPButton {
         CPButton(image: UIImage(systemName: symbol) ?? UIImage()) { _ in
-            MainActor.assumeIsolated { action() }
+            // CarPlay calls voice control button handlers on an XPC queue, not the main thread:
+            // MainActor.assumeIsolated trapped there on CarPlay Simulator. Hop to the main actor.
+            Task { @MainActor in action() }
         }
     }
 }

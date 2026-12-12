@@ -48,7 +48,7 @@ Logs carry sizes, counts and status codes, never words or audio.
 Where the text goes behind the endpoint is the owner's choice, and when the endpoint is neither loopback nor a private address the server says at startup that text will leave the machine, blocking nothing and with no setting to silence it.
 The server binds loopback by default, and wider reach is an explicit choice by the person running it.
 The microphone is open inside a conversation the user started, or it is closed: a muted conversation keeps the microphone closed until the user unmutes, and there is no paused state that listens for a wake phrase, and connecting, launching the app or a failed reconnect never starts listening.
-Tapping Converse on the CarPlay screen, or its Start button, is an explicit start; connecting CarPlay alone never starts listening, and if CarPlay relaunches Converse by itself the start-on-open is dropped.
+On CarPlay, the Start button (or Try again after an error) is an explicit start; opening Converse or connecting CarPlay never starts listening, because CarPlay can reopen Converse by itself.
 
 ### Every wait and every buffer has a limit
 
