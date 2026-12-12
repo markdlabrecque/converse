@@ -7,18 +7,19 @@ final class WebSocketTransport: NSObject, ConversationTransport, URLSessionWebSo
     private var session: URLSession?
     private var socket: URLSessionWebSocketTask?
     private var opening: CheckedContinuation<Void, Error>?
-    private var heartbeat: Task<Void, Never>?
-    private var heartbeatDeadline: Task<Void, Never>?
     private var reader: Task<Void, Never>?
     private var incoming: [URLSessionWebSocketTask.Message] = []
     private var incomingBytes = 0
     private var receiving: CheckedContinuation<URLSessionWebSocketTask.Message, Error>?
-    private let heartbeatInterval: UInt64
-    private let heartbeatTimeout: UInt64
+    private let pingTimer: CaptureTimer
+    private let livenessTimer: CaptureTimer
 
-    init(heartbeatInterval: UInt64 = 2_000_000_000, heartbeatTimeout: UInt64 = 5_000_000_000) {
-        self.heartbeatInterval = heartbeatInterval
-        self.heartbeatTimeout = heartbeatTimeout
+    static let pingIntervalSeconds: TimeInterval = 2
+    static let livenessTimeoutSeconds: TimeInterval = 20
+
+    init(pingTimer: CaptureTimer? = nil, livenessTimer: CaptureTimer? = nil) {
+        self.pingTimer = pingTimer ?? DeadlineTimer()
+        self.livenessTimer = livenessTimer ?? DeadlineTimer()
         super.init()
     }
 
@@ -41,10 +42,8 @@ final class WebSocketTransport: NSObject, ConversationTransport, URLSessionWebSo
     }
 
     func disconnect() {
-        heartbeat?.cancel()
-        heartbeat = nil
-        heartbeatDeadline?.cancel()
-        heartbeatDeadline = nil
+        pingTimer.cancel()
+        livenessTimer.cancel()
         reader?.cancel()
         reader = nil
         incoming.removeAll()
@@ -90,6 +89,7 @@ final class WebSocketTransport: NSObject, ConversationTransport, URLSessionWebSo
                 while !Task.isCancelled {
                     let message = try await socket.receive()
                     guard !Task.isCancelled, let self, self.socket === socket else { return }
+                    self.markAlive(socket)
                     if let receiver = self.receiving {
                         self.receiving = nil
                         receiver.resume(returning: message)
@@ -136,19 +136,24 @@ final class WebSocketTransport: NSObject, ConversationTransport, URLSessionWebSo
         Task { @MainActor in self.closed(task, reason: reason) }
     }
 
-    // Detect a peer that stops responding even if TCP never reports a close.
+    // Detect a peer that stops sending anything, even if TCP never reports a close.
+    // Any received frame or pong counts as liveness; pings only prompt a pong.
     private func monitor(_ socket: URLSessionWebSocketTask) {
-        let interval = heartbeatInterval
-        let timeout = heartbeatTimeout
-        heartbeat = Task { @MainActor [weak self] in
-            do { try await Task.sleep(nanoseconds: interval) }
-            catch { return }
-            guard !Task.isCancelled, self?.socket === socket else { return }
-            self?.heartbeatDeadline = Task { @MainActor [weak self] in
-                do { try await Task.sleep(nanoseconds: timeout) }
-                catch { return }
-                self?.closed(socket, reason: .heartbeatTimeout)
-            }
+        markAlive(socket)
+        schedulePing(socket)
+    }
+
+    private func markAlive(_ socket: URLSessionWebSocketTask) {
+        guard self.socket === socket else { return }
+        livenessTimer.schedule(after: Self.livenessTimeoutSeconds) { [weak self] in
+            guard let self, self.socket === socket else { return }
+            self.closed(socket, reason: .heartbeatTimeout)
+        }
+    }
+
+    private func schedulePing(_ socket: URLSessionWebSocketTask) {
+        pingTimer.schedule(after: Self.pingIntervalSeconds) { [weak self] in
+            guard let self, self.socket === socket else { return }
             // URLSession need not invoke this handler when the socket is
             // cancelled. Do not suspend a continuation waiting for it.
             socket.sendPing { [weak self] error in
@@ -157,12 +162,11 @@ final class WebSocketTransport: NSObject, ConversationTransport, URLSessionWebSo
                     if let error {
                         self.closed(socket, reason: Self.reason(for: error))
                     } else {
-                        self.heartbeatDeadline?.cancel()
-                        self.heartbeatDeadline = nil
-                        self.monitor(socket)
+                        self.markAlive(socket)
                     }
                 }
             }
+            self.schedulePing(socket)
         }
     }
 

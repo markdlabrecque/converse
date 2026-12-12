@@ -10,7 +10,7 @@ final class WebSocketTransportTests: XCTestCase {
         let server = LocalWebSocketServer(mode: .close)
         let url = try await server.start()
         defer { server.stop() }
-        let transport = WebSocketTransport(heartbeatInterval: 50_000_000, heartbeatTimeout: 200_000_000)
+        let transport = WebSocketTransport()
         let speech = TransportTestSpeech()
         let timer = TransportTestTimer()
         let name = "ConverseTransportTests.\(UUID())"
@@ -111,7 +111,8 @@ final class WebSocketTransportTests: XCTestCase {
         let server = LocalWebSocketServer(mode: .reply)
         let url = try await server.start()
         defer { server.stop() }
-        let transport = WebSocketTransport(heartbeatInterval: 50_000_000, heartbeatTimeout: 2_000_000_000)
+        let pingTimer = ManualTimer()
+        let transport = WebSocketTransport(pingTimer: pingTimer, livenessTimer: ManualTimer())
         let player = GatedTransportPlayer()
         let eof = expectation(description: "Done received before playback completion")
         player.onEOF = { eof.fulfill() }
@@ -131,6 +132,7 @@ final class WebSocketTransportTests: XCTestCase {
         await controller.submitCapture()
         await fulfillment(of: [eof], timeout: 5)
         server.observeNextPing { ping.fulfill() }
+        pingTimer.fire()
         await fulfillment(of: [ping], timeout: 5)
         XCTAssertEqual(controller.state, .playing)
         XCTAssertEqual(speech.starts, 1)
@@ -142,50 +144,114 @@ final class WebSocketTransportTests: XCTestCase {
         XCTAssertEqual(controller.state, .recording)
     }
 
-    func testMissingPongTimesOutWithoutReceive() async throws {
+    func testTimingConstants() {
+        XCTAssertEqual(WebSocketTransport.pingIntervalSeconds, 2)
+        XCTAssertEqual(WebSocketTransport.livenessTimeoutSeconds, 20)
+    }
+
+    func testSilenceTimesOutWithHeartbeatTimeout() async throws {
         let server = LocalWebSocketServer(mode: .silent)
         let url = try await server.start()
         defer { server.stop() }
-        let transport = WebSocketTransport(heartbeatInterval: 20_000_000, heartbeatTimeout: 80_000_000)
+        let liveness = ManualTimer()
+        let transport = WebSocketTransport(pingTimer: ManualTimer(), livenessTimer: liveness)
         defer { transport.disconnect() }
-        let disconnected = expectation(description: "Unresponsive peer is disconnected")
-        transport.onDisconnect = { _ in disconnected.fulfill() }
+        var reported: DisconnectReason?
+        transport.onDisconnect = { reported = $0 }
         try await transport.connect(to: url)
-        await fulfillment(of: [disconnected], timeout: 3)
+        XCTAssertEqual(liveness.seconds, 20)
+        liveness.fire()
+        XCTAssertEqual(reported, .heartbeatTimeout)
     }
 
-    func testOldHeartbeatCannotDisconnectReconnectedSocket() async throws {
+    func testEveryReceivedFrameResetsLivenessAndRegularFramesKeepSocketOpen() async throws {
+        let server = LocalWebSocketServer(mode: .pong)
+        let url = try await server.start()
+        defer { server.stop() }
+        let liveness = ManualTimer()
+        let transport = WebSocketTransport(pingTimer: ManualTimer(), livenessTimer: liveness)
+        defer { transport.disconnect() }
+        var reported: DisconnectReason?
+        transport.onDisconnect = { reported = $0 }
+        try await transport.connect(to: url)
+        // Each frame reschedules (and so resets) the 20 s deadline. CaptureTimer.schedule replaces the previous deadline, so frames less than 20 s apart never let it fire.
+        for _ in 0..<6 {
+            let before = liveness.scheduleCount
+            server.sendText("frame")
+            _ = try await transport.receive()
+            XCTAssertEqual(liveness.scheduleCount, before + 1)
+            XCTAssertEqual(liveness.seconds, 20)
+            XCTAssertNil(reported)
+        }
+        liveness.fire()
+        XCTAssertEqual(reported, .heartbeatTimeout)
+    }
+
+    func testPongResetsLiveness() async throws {
+        let server = LocalWebSocketServer(mode: .pong)
+        let url = try await server.start()
+        defer { server.stop() }
+        let ping = ManualTimer()
+        let liveness = ManualTimer()
+        let transport = WebSocketTransport(pingTimer: ping, livenessTimer: liveness)
+        defer { transport.disconnect() }
+        try await transport.connect(to: url)
+        XCTAssertEqual(ping.seconds, 2)
+        let before = liveness.scheduleCount
+        ping.fire()
+        XCTAssertEqual(ping.seconds, 2, "Ping reschedules itself")
+        for _ in 0..<500 where liveness.scheduleCount == before { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(liveness.scheduleCount, before + 1)
+        XCTAssertEqual(liveness.seconds, 20)
+    }
+
+    func testOldLivenessTimerCannotDisconnectReconnectedSocket() async throws {
         let silent = LocalWebSocketServer(mode: .silent)
         let healthy = LocalWebSocketServer(mode: .pong)
         let oldURL = try await silent.start()
         let newURL = try await healthy.start()
         defer { silent.stop(); healthy.stop() }
-        let transport = WebSocketTransport(heartbeatInterval: 1_000_000_000, heartbeatTimeout: 500_000_000)
+        let liveness = ManualTimer()
+        let transport = WebSocketTransport(pingTimer: ManualTimer(), livenessTimer: liveness)
         defer { transport.disconnect() }
-        let noDisconnect = expectation(description: "Cancelled and stale heartbeat callbacks are ignored")
-        noDisconnect.isInverted = true
-        transport.onDisconnect = { _ in noDisconnect.fulfill() }
+        var reported: DisconnectReason?
+        transport.onDisconnect = { reported = $0 }
         try await transport.connect(to: oldURL)
-        // Wait until the old connection has a ping in flight, then replace it.
-        try await Task.sleep(nanoseconds: 1_200_000_000)
+        let stale = try XCTUnwrap(liveness.action)
         transport.disconnect()
         try await transport.connect(to: newURL)
-        await fulfillment(of: [noDisconnect], timeout: 3.5)
+        stale()
+        XCTAssertNil(reported)
     }
 
-    func testExplicitDisconnectCancelsHeartbeatDeadline() async throws {
+    func testExplicitDisconnectCancelsTimers() async throws {
         let server = LocalWebSocketServer(mode: .silent)
         let url = try await server.start()
         defer { server.stop() }
-        let transport = WebSocketTransport(heartbeatInterval: 20_000_000, heartbeatTimeout: 150_000_000)
-        let noDisconnect = expectation(description: "Local disconnect does not notify again")
-        noDisconnect.isInverted = true
-        transport.onDisconnect = { _ in noDisconnect.fulfill() }
+        let ping = ManualTimer()
+        let liveness = ManualTimer()
+        let transport = WebSocketTransport(pingTimer: ping, livenessTimer: liveness)
         try await transport.connect(to: url)
-        try await Task.sleep(nanoseconds: 80_000_000)
         transport.disconnect()
-        await fulfillment(of: [noDisconnect], timeout: 0.3)
+        XCTAssertTrue(ping.cancelled)
+        XCTAssertTrue(liveness.cancelled)
     }
+}
+
+@MainActor
+private final class ManualTimer: CaptureTimer {
+    var action: (() -> Void)?
+    var seconds: TimeInterval?
+    var scheduleCount = 0
+    var cancelled = false
+    func schedule(after seconds: TimeInterval, action: @escaping () -> Void) {
+        self.seconds = seconds
+        self.action = action
+        scheduleCount += 1
+        cancelled = false
+    }
+    func cancel() { cancelled = true; action = nil }
+    func fire() { action?() }
 }
 
 // A loopback-only WebSocket peer for control frames and fixed synthetic replies.
@@ -230,6 +296,15 @@ private final class LocalWebSocketServer: @unchecked Sendable {
                 self.handshake(connection, buffered: Data())
             }
             listener.start(queue: queue)
+        }
+    }
+
+    func sendText(_ text: String) {
+        queue.async {
+            let payload = Array(text.utf8)
+            for connection in self.connections {
+                connection.send(content: Data([0x81, UInt8(payload.count)] + payload), completion: .contentProcessed { _ in })
+            }
         }
     }
 
