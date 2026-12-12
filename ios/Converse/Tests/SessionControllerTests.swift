@@ -148,7 +148,7 @@ final class SessionControllerTests: XCTestCase {
             await session.submitCapture()
             XCTAssertEqual(session.state, .ready)
             XCTAssertTrue(transport.sent.isEmpty)
-            XCTAssertEqual(session.errorMessage, "That was too long to send. Try a shorter turn.")
+            XCTAssertEqual(session.error?.phoneText, "That was too long to send. Try a shorter turn.")
             XCTAssertEqual(logs.last, diagnostic)
         }
         speech.text = atLimit
@@ -194,7 +194,7 @@ final class SessionControllerTests: XCTestCase {
         await session.startCapture()
         transport.onDisconnect?()
         XCTAssertEqual(session.state, .disconnected)
-        XCTAssertEqual(session.errorMessage, "The connection to the server failed. Connect again to start a new conversation.")
+        XCTAssertEqual(session.error?.phoneText, "The connection to the server failed. Connect again to start a new conversation.")
         XCTAssertEqual(speech.cancels, 1)
         XCTAssertNil(timer.action)
     }
@@ -210,11 +210,11 @@ final class SessionControllerTests: XCTestCase {
         await session.startConversation()
         XCTAssertEqual(speech.starts, 1)
         await connect()
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
         XCTAssertFalse(session.isConversationActive)
         oldClose?()
         XCTAssertEqual(session.state, .ready)
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
         await session.startConversation()
         XCTAssertEqual(session.state, .recording)
         XCTAssertEqual(speech.starts, 2)
@@ -225,16 +225,16 @@ final class SessionControllerTests: XCTestCase {
         await connect()
         speech.startError = TestError.failed
         await session.startConversation()
-        let specific = session.errorMessage
+        let specific = session.error?.phoneText
         XCTAssertNotNil(specific)
         let oldClose = transport.onDisconnect
         oldClose?()
-        XCTAssertEqual(session.errorMessage, specific)
+        XCTAssertEqual(session.error?.phoneText, specific)
         await connect()
         let intentionalClose = transport.onDisconnect
         session.disconnect()
         intentionalClose?()
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
         XCTAssertEqual(session.state, .disconnected)
     }
 
@@ -262,14 +262,14 @@ final class SessionControllerTests: XCTestCase {
         transport.connectError = TestError.failed
         await session.connect()
         XCTAssertEqual(session.state, .disconnected)
-        XCTAssertEqual(session.errorMessage, "Could not connect to the server.")
+        XCTAssertEqual(session.error?.phoneText, "Could not connect to the server.")
         transport.connectError = nil
         await connect()
         transport.sendError = TestError.failed
         await session.startCapture()
         await session.submitCapture()
         XCTAssertEqual(session.state, .disconnected)
-        XCTAssertEqual(session.errorMessage, "Sending to the server failed.")
+        XCTAssertEqual(session.error?.phoneText, "Sending to the server failed.")
     }
 
     func testRemoteCloseDuringConnectRetainsConnectFailure() async throws {
@@ -283,7 +283,7 @@ final class SessionControllerTests: XCTestCase {
         await fulfillment(of: [held], timeout: 2)
         transport.onDisconnect?()
         XCTAssertEqual(session.state, .disconnected)
-        XCTAssertEqual(session.errorMessage, "Could not connect to the server.")
+        XCTAssertEqual(session.error?.phoneText, "Could not connect to the server.")
         transport.pendingConnect?.resume()
         transport.pendingConnect = nil
         try await connecting.join(named: "closed connect returned")
@@ -312,7 +312,7 @@ final class SessionControllerTests: XCTestCase {
         let oldClose = transport.onDisconnect
         session.disconnect()
         oldClose?()
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
         transport.pendingConnect?.resume()
         transport.pendingConnect = nil
         try await connecting.join(named: "stale connect returned")
@@ -444,7 +444,7 @@ final class SessionControllerTests: XCTestCase {
         makeSession()
         let invalid = try await acceptedStart()
         await invalid.value
-        XCTAssertEqual(session.errorMessage, "Enter a valid ws:// or wss:// URL.")
+        XCTAssertEqual(session.error?.phoneText, "Enter a valid ws:// or wss:// URL.")
         XCTAssertEqual(transport.connects, 0)
         XCTAssertEqual(speech.starts, 0)
 
@@ -452,7 +452,7 @@ final class SessionControllerTests: XCTestCase {
         transport.connectError = TestError.failed
         let failed = try await acceptedStart()
         await failed.value
-        XCTAssertEqual(session.errorMessage, "Could not connect to the server.")
+        XCTAssertEqual(session.error?.phoneText, "Could not connect to the server.")
         XCTAssertEqual(session.state, .disconnected)
         XCTAssertEqual(transport.connects, 1)
         XCTAssertEqual(speech.starts, 0)
@@ -461,7 +461,7 @@ final class SessionControllerTests: XCTestCase {
         speech.startError = SpeechCaptureError.microphoneDenied
         let denied = try await acceptedStart()
         await denied.value
-        XCTAssertEqual(session.errorMessage, SpeechCaptureError.microphoneDenied.message)
+        XCTAssertEqual(session.error?.phoneText, SpeechCaptureError.microphoneDenied.message)
         XCTAssertEqual(session.state, .ready)
         XCTAssertFalse(session.isConversationActive)
         XCTAssertEqual(speech.starts, 1)
@@ -471,7 +471,7 @@ final class SessionControllerTests: XCTestCase {
         await retry.value
         XCTAssertEqual(transport.connects, 2)
         XCTAssertEqual(speech.starts, 2)
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
     }
 
     func testDisconnectInvalidatesHandshakeBeforeReplacementConnect() async throws {
@@ -491,7 +491,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(session.state, .ready)
         XCTAssertEqual(transport.connects, 2)
         XCTAssertEqual(speech.starts, 0)
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
     }
 
     func testHandshakeCompletingWhileInactiveCannotStartUntilSceneIsActive() async throws {
@@ -522,7 +522,7 @@ final class SessionControllerTests: XCTestCase {
         await start.value
         XCTAssertEqual(session.state, .disconnected)
         XCTAssertEqual(speech.starts, 0)
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
     }
 
     func testColdHandoffWaitsForActivationAndIsConsumedOnce() async throws {
@@ -570,7 +570,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(session.state, .disconnected)
         XCTAssertEqual(transport.connects, 0)
         XCTAssertEqual(speech.starts, 0)
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
     }
 
     func testUnavailableOrCancelledHandoffDoesNotReplayOnLaterActivation() async throws {
@@ -704,7 +704,7 @@ final class SessionControllerTests: XCTestCase {
         await session.submitCapture()
         XCTAssertEqual(session.state, .ready)
         XCTAssertFalse(session.isConversationActive)
-        XCTAssertEqual(session.errorMessage, SpeechCaptureError.noFinalResult.message)
+        XCTAssertEqual(session.error?.phoneText, SpeechCaptureError.noFinalResult.message)
         XCTAssertTrue(transport.sent.isEmpty)
         XCTAssertNil(silence.action)
         XCTAssertEqual(speech.starts, 1, "A failing recognizer must not retry in a loop")
@@ -719,12 +719,12 @@ final class SessionControllerTests: XCTestCase {
             XCTAssertEqual(session.state, .ready)
             XCTAssertFalse(session.isConversationActive)
             XCTAssertFalse(session.isPreparing)
-            XCTAssertEqual(session.errorMessage, error.message)
+            XCTAssertEqual(session.error?.phoneText, error.message)
         }
         // A new attempt clears the old error.
         speech.startError = nil
         await session.startConversation()
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
         session.disconnect()
     }
 
@@ -883,7 +883,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertFalse(session.isCallActive)
         XCTAssertEqual(session.state, .ready)
         XCTAssertEqual(speech.starts, 0)
-        XCTAssertEqual(session.errorMessage, Self.callRefused)
+        XCTAssertEqual(session.error?.phoneText, Self.callRefused)
         XCTAssertEqual(transport.disconnects, 0)
         XCTAssertTrue(call.ends.isEmpty)
 
@@ -899,7 +899,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertFalse(session.isConversationActive)
         XCTAssertEqual(session.state, .ready)
         XCTAssertEqual(speech.starts, 0)
-        XCTAssertEqual(session.errorMessage, Self.callRefused)
+        XCTAssertEqual(session.error?.phoneText, Self.callRefused)
         XCTAssertEqual(transport.disconnects, 0)
 
         // Start from Disconnected keeps the connection it opened.
@@ -911,12 +911,12 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(session.state, .ready)
         XCTAssertFalse(session.isConversationActive)
         XCTAssertEqual(speech.starts, 0)
-        XCTAssertEqual(session.errorMessage, Self.callRefused)
+        XCTAssertEqual(session.error?.phoneText, Self.callRefused)
 
         call.startError = nil
         await session.startConversation()
         XCTAssertEqual(session.state, .recording)
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
     }
 
     func testCallThatDidNotStartLogsOnlyErrorDomainAndCode() async {
@@ -926,7 +926,7 @@ final class SessionControllerTests: XCTestCase {
                                   userInfo: [NSLocalizedDescriptionKey: "not for the log"])
         await session.startConversation()
         XCTAssertEqual(logs.last, "Call did not start: com.apple.CallKit.error.requesttransaction code 1")
-        XCTAssertEqual(session.errorMessage, Self.callRefused)
+        XCTAssertEqual(session.error?.phoneText, Self.callRefused)
     }
 
     func testCallEndedEndsConversationInReadyRecordingAndWaiting() async {
@@ -972,7 +972,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertFalse(session.isConversationActive)
         XCTAssertEqual(session.state, .disconnected)
         XCTAssertEqual(transport.disconnects, 1)
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
         XCTAssertTrue(call.ends.isEmpty)
     }
 
@@ -1044,7 +1044,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(speech.cancels, 1)
         XCTAssertNil(timer.action)
         XCTAssertNil(silence.action)
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
         oldSilence?()
         await Task.yield()
         await Task.yield()
@@ -1201,7 +1201,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(timer.schedules, limits + 1)
         XCTAssertEqual(timer.seconds, SessionController.captureLimitSeconds)
         XCTAssertEqual(transport.sent.count, 1)
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
         XCTAssertTrue(logs.isEmpty)
     }
 
@@ -1217,7 +1217,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(player.begins, 1)
         XCTAssertEqual(transport.sent.count, 1)
         XCTAssertEqual(session.state, .recording)
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
         XCTAssertEqual(transport.disconnects, 0)
     }
 
@@ -1228,7 +1228,7 @@ final class SessionControllerTests: XCTestCase {
         try await bargeIn()
         transport.frames.append(.string(#"{"type":"agent.audio","sequence":5,"data":"AAA="}"#))
         try await waitUntil("invalid frame disconnects") { self.session.state == .disconnected }
-        XCTAssertNotNil(session.errorMessage)
+        XCTAssertNotNil(session.error?.phoneText)
     }
 
     func testTranscriptBeforeDoneIsHeldAndSentOnceWhenDoneArrives() async throws {
@@ -1366,7 +1366,7 @@ final class SessionControllerTests: XCTestCase {
         try await waitUntil("frames consumed") { self.transport.frames.isEmpty }
         for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(transport.sent.count, 1, "The held text was discarded")
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
         XCTAssertEqual(transport.disconnects, 0)
         XCTAssertEqual(session.state, .ready)
     }
@@ -1404,7 +1404,7 @@ final class SessionControllerTests: XCTestCase {
         speech.onFailure?()
         XCTAssertEqual(session.state, .disconnected)
         XCTAssertEqual(transport.disconnects, 1)
-        XCTAssertNotNil(session.errorMessage)
+        XCTAssertNotNil(session.error?.phoneText)
     }
 
     func testCaptureFailureAfterBargeInBeforeDoneDisconnects() async throws {

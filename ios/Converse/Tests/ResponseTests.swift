@@ -307,7 +307,7 @@ final class ResponseLifecycleTests: XCTestCase {
         transport.onDisconnect?()
         XCTAssertEqual(session.state, .disconnected)
         XCTAssertFalse(session.isConversationActive)
-        XCTAssertEqual(session.errorMessage, "The connection to the server failed. Connect again to start a new conversation.")
+        XCTAssertEqual(session.error?.phoneText, "The connection to the server failed. Connect again to start a new conversation.")
         XCTAssertTrue(transport.queue.isEmpty)
         XCTAssertGreaterThan(player.stops, 0)
         player.buffers.removeAll()
@@ -351,7 +351,7 @@ final class ResponseLifecycleTests: XCTestCase {
         XCTAssertEqual(session.state, .waiting)
         session.endConversation()
         XCTAssertEqual(session.state, .disconnected)
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
         XCTAssertFalse(session.isConversationActive)
         XCTAssertEqual(speech.starts, 1)
     }
@@ -463,7 +463,7 @@ final class ResponseLifecycleTests: XCTestCase {
         let failed = player.onFailure
         failed?()
         XCTAssertEqual(session.state, .disconnected)
-        XCTAssertEqual(session.errorMessage, "Audio playback failed.")
+        XCTAssertEqual(session.error?.phoneText, "Audio playback failed.")
         XCTAssertFalse(session.isConversationActive)
         XCTAssertGreaterThan(player.stops, 0)
         XCTAssertEqual(speech.starts, 1)
@@ -494,7 +494,7 @@ final class ResponseLifecycleTests: XCTestCase {
         await milestone("retained completion processed after End") { self.player.completedEnds > completed }
         await milestone("new receiver waiting after stale completion") { self.transport.pending != nil }
         XCTAssertEqual(session.state, .waiting)
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
         XCTAssertEqual(speech.starts, 2)
         response()
         await waitFor(.playing)
@@ -537,7 +537,7 @@ final class ResponseLifecycleTests: XCTestCase {
         player.onFailure?()
         await waitFor(.disconnected)
         XCTAssertFalse(session.isConversationActive)
-        XCTAssertEqual(session.errorMessage, "Audio playback failed.")
+        XCTAssertEqual(session.error?.phoneText, "Audio playback failed.")
         XCTAssertEqual(speech.starts, 1)
         XCTAssertNil(player.pending)
     }
@@ -581,7 +581,7 @@ final class ResponseLifecycleTests: XCTestCase {
         oldDisconnect?()
         XCTAssertEqual(session.state, .recording)
         XCTAssertEqual(speech.starts, 2)
-        XCTAssertNil(session.errorMessage)
+        XCTAssertNil(session.error?.phoneText)
         session.disconnect()
     }
 
