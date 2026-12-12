@@ -10,9 +10,11 @@ final class PCMPlayer: ConversationPlayer {
     private var queue = PCMPlaybackQueue()
     private var ended = false
     private var streaming = false
+    private var onRouteChange: (() -> Void)?
 
     /// One engine per reply. Playback starts at 200 ms buffered, or at short-reply EOF.
-    func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void) throws {
+    func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
+                     onRouteChange: @escaping () -> Void) throws {
         stop()
         let format = try Self.makeBuffer(pcm: Data(count: 2)).format
         // The call owns the audio session. It stays active between turns.
@@ -23,13 +25,22 @@ final class PCMPlayer: ConversationPlayer {
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: format)
         let id = lifetime.begin(onStarted: onStarted, onFailure: onFailure)
+        self.onRouteChange = onRouteChange
         streaming = true
         observations.append(NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.interrupted(id) }
+            Task { @MainActor in self?.routeChanged(id) }
         })
         #if os(iOS)
+        observations.append(NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            guard let raw, let reason = AVAudioSession.RouteChangeReason(rawValue: raw),
+                  reason == .newDeviceAvailable || reason == .oldDeviceUnavailable else { return }
+            Task { @MainActor in self?.routeChanged(id) }
+        })
         observations.append(NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -93,6 +104,17 @@ final class PCMPlayer: ConversationPlayer {
         streaming = false
     }
 
+    // A route or configuration change ends the stream without failing it: a waiting
+    // endStream throws CancellationError and the controller drops the reply.
+    private func routeChanged(_ id: UUID) {
+        guard lifetime.id == id else { return }
+        let callback = onRouteChange
+        lifetime.stop()
+        teardown()
+        streaming = false
+        callback?()
+    }
+
     private func finishStream(_ id: UUID) {
         lifetime.succeed(id)
         teardown()
@@ -132,6 +154,7 @@ final class PCMPlayer: ConversationPlayer {
     private func teardown() {
         for observation in observations { NotificationCenter.default.removeObserver(observation) }
         observations.removeAll()
+        onRouteChange = nil
         node?.stop()
         engine?.stop()
         node = nil

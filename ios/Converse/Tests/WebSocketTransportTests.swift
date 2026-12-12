@@ -420,7 +420,8 @@ private final class TransportTestTimer: CaptureTimer {
 
 @MainActor
 private final class TransportTestPlayer: ConversationPlayer {
-    func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void) throws {}
+    func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
+                     onRouteChange: @escaping () -> Void) throws {}
     func enqueue(pcm: Data) throws {}
     func endStream() async throws {}
     func stop() {}
@@ -432,7 +433,8 @@ private final class GatedTransportPlayer: ConversationPlayer {
     var pending: CheckedContinuation<Void, Error>?
     var onEOF: (() -> Void)?
     private var onStarted: (() -> Void)?
-    func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void) throws {
+    func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
+                     onRouteChange: @escaping () -> Void) throws {
         self.onStarted = onStarted
     }
     func enqueue(pcm: Data) throws {
