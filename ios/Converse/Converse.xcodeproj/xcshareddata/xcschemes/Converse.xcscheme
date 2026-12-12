@@ -15,7 +15,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "F2ADD38AEC98AF995F1E6067"
+               BlueprintIdentifier = "F9A4500542A37198D63AEE7F"
                BuildableName = "Converse.app"
                BlueprintName = "Converse"
                ReferencedContainer = "container:Converse.xcodeproj">
@@ -29,7 +29,7 @@
             buildForAnalyzing = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "2745A53878C62E8598478608"
+               BlueprintIdentifier = "C50EFD881C574737180A80A0"
                BuildableName = "ConverseTests.xctest"
                BlueprintName = "ConverseTests"
                ReferencedContainer = "container:Converse.xcodeproj">
@@ -46,7 +46,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "F2ADD38AEC98AF995F1E6067"
+            BlueprintIdentifier = "F9A4500542A37198D63AEE7F"
             BuildableName = "Converse.app"
             BlueprintName = "Converse"
             ReferencedContainer = "container:Converse.xcodeproj">
@@ -58,7 +58,7 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "2745A53878C62E8598478608"
+               BlueprintIdentifier = "C50EFD881C574737180A80A0"
                BuildableName = "ConverseTests.xctest"
                BlueprintName = "ConverseTests"
                ReferencedContainer = "container:Converse.xcodeproj">
@@ -82,7 +82,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "F2ADD38AEC98AF995F1E6067"
+            BlueprintIdentifier = "F9A4500542A37198D63AEE7F"
             BuildableName = "Converse.app"
             BlueprintName = "Converse"
             ReferencedContainer = "container:Converse.xcodeproj">
@@ -99,7 +99,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "F2ADD38AEC98AF995F1E6067"
+            BlueprintIdentifier = "F9A4500542A37198D63AEE7F"
             BuildableName = "Converse.app"
             BlueprintName = "Converse"
             ReferencedContainer = "container:Converse.xcodeproj">
