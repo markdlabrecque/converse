@@ -44,6 +44,12 @@ Each conversation is carried by one outgoing CallKit call named Converse, so iOS
 
 These behaviours are implemented and covered by controller tests with a fake call. The CallKit adapter itself has no automated test. Every row of the [call checklist](../../docs/development.md#call-checklist-107) passed on a physical iPhone 17 on December 10, 2026 (owner-reported, main at `f1aa8bd`; barge-in rows at `e275356`).
 
+## CarPlay
+
+Converse has a CarPlay voice-based conversation scene with three screens: setup (when no server address is saved), the voice screen, and an error screen with Try again. The voice screen shows the status (Ready with a Start button, Connecting, Listening, Muted, Waiting for reply, Playing reply). Tapping Converse on the CarPlay screen, or its Start button, is an explicit start; connecting CarPlay alone never starts listening, and if CarPlay relaunches Converse by itself the start-on-open is dropped. End and Mute go through the same CallKit call as on the phone. There is no text on CarPlay beyond the status and error lines.
+
+CarPlay needs the `com.apple.developer.carplay-voice-based-conversation` entitlement and a manually installed provisioning profile; automatic signing does not install the app in CarPlay. Setup and the verification checklist, which is all Pending, are in [`docs/development.md`](../../docs/development.md#carplay).
+
 ## Start with the Action Button
 
 On an iPhone with an Action Button, go to **Settings → Action Button → Shortcut**, tap **Choose a Shortcut**, and select Converse's **Start Conversation**. Press and hold the button to open or focus Converse and start without a second tap. You can also run the App Shortcut in Shortcuts or use the on-screen Start conversation button on any supported iPhone.
