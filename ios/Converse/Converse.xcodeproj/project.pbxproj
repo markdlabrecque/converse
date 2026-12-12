@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		04FA7A7797684B09A444736F /* ConverseTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3068109A29B9B7CA1C878DB /* ConverseTheme.swift */; };
 		0875DE66870EF904ECCBCD51 /* WebSocketTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAE9960076D4B18E1520BD35 /* WebSocketTransport.swift */; };
 		0ABFF900595B4161DF3114B3 /* AsyncTestGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 098936E96B9D2A21FAF3B602 /* AsyncTestGate.swift */; };
 		2C844723C0856F39EDE3738A /* ConverseApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C681C520073062AB46D38FD5 /* ConverseApp.swift */; };
@@ -16,8 +17,10 @@
 		60434C9027A7D1A82CFD3DBE /* WebSocketTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAE9960076D4B18E1520BD35 /* WebSocketTransport.swift */; };
 		620958806242D8F8A44BE6C9 /* AppleSpeechCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = C13C68AD96797F1BF62BCD88 /* AppleSpeechCapture.swift */; };
 		627AA667B9952FEB2B838F47 /* AppleSpeechCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = C13C68AD96797F1BF62BCD88 /* AppleSpeechCapture.swift */; };
+		6A1DF395884EA2E698B99AE3 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DB7AC92F2AB3BFAD6EA34FC /* SettingsView.swift */; };
 		70CCEF4335CD7739211FCD2D /* CallControlIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74EAED37BAFDD0D06C919FF3 /* CallControlIntents.swift */; };
 		7235F07AB550BA86012198D5 /* CallControlIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74EAED37BAFDD0D06C919FF3 /* CallControlIntents.swift */; };
+		81DF22AD8CCE63887C1327DA /* StatusOrb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C85EBF0C6756B4D8CFE5806 /* StatusOrb.swift */; };
 		8DA2BC75B7A2F5F354344EFB /* CallKitCall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35EBB503D8BB056A5DD76183 /* CallKitCall.swift */; };
 		99DA92717D324A33AFDD1361 /* AppleSpeechCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D0DAC1F86F75519EC9C3888 /* AppleSpeechCaptureTests.swift */; };
 		9AB91E6DF48F4993D4AE96F6 /* ResponseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0502279810F602427E6375C /* ResponseTests.swift */; };
@@ -70,12 +73,14 @@
 		2AEAE5C3EA1F3E4D20CE243C /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		2E685879F3A94D9F0651D4AF /* ConverseTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = ConverseTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		35EBB503D8BB056A5DD76183 /* CallKitCall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallKitCall.swift; sourceTree = "<group>"; };
+		4DB7AC92F2AB3BFAD6EA34FC /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		61BD1A96A727301CEE711ECA /* PCMPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCMPlayer.swift; sourceTree = "<group>"; };
 		74EAED37BAFDD0D06C919FF3 /* CallControlIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallControlIntents.swift; sourceTree = "<group>"; };
 		755E73B609F9DBEF79594107 /* WebSocketTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebSocketTransportTests.swift; sourceTree = "<group>"; };
 		8098F8BBE17E7F2E46B887D1 /* ConverseWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ConverseWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		8D0DAC1F86F75519EC9C3888 /* AppleSpeechCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSpeechCaptureTests.swift; sourceTree = "<group>"; };
 		90229360A69024332B79B24C /* PCMPlayerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCMPlayerTests.swift; sourceTree = "<group>"; };
+		9C85EBF0C6756B4D8CFE5806 /* StatusOrb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusOrb.swift; sourceTree = "<group>"; };
 		AF568BBEF59338021FDB5D84 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		C0502279810F602427E6375C /* ResponseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResponseTests.swift; sourceTree = "<group>"; };
 		C13C68AD96797F1BF62BCD88 /* AppleSpeechCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSpeechCapture.swift; sourceTree = "<group>"; };
@@ -84,6 +89,7 @@
 		E5EBBBD5F532BAEE6F0D3DCB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		EAE9960076D4B18E1520BD35 /* WebSocketTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebSocketTransport.swift; sourceTree = "<group>"; };
 		EE25854AB5C7AEBE1F363A76 /* SessionControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionControllerTests.swift; sourceTree = "<group>"; };
+		F3068109A29B9B7CA1C878DB /* ConverseTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConverseTheme.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -168,9 +174,12 @@
 				35EBB503D8BB056A5DD76183 /* CallKitCall.swift */,
 				2AEAE5C3EA1F3E4D20CE243C /* ContentView.swift */,
 				C681C520073062AB46D38FD5 /* ConverseApp.swift */,
+				F3068109A29B9B7CA1C878DB /* ConverseTheme.swift */,
 				E5EBBBD5F532BAEE6F0D3DCB /* Info.plist */,
 				61BD1A96A727301CEE711ECA /* PCMPlayer.swift */,
+				4DB7AC92F2AB3BFAD6EA34FC /* SettingsView.swift */,
 				2917F8DADEFAB95249BFD7BD /* StartConversationIntent.swift */,
+				9C85EBF0C6756B4D8CFE5806 /* StatusOrb.swift */,
 				EAE9960076D4B18E1520BD35 /* WebSocketTransport.swift */,
 			);
 			path = App;
@@ -314,8 +323,11 @@
 				A2A30EFAAD4A4E18C333AD43 /* ContentView.swift in Sources */,
 				2C844723C0856F39EDE3738A /* ConverseApp.swift in Sources */,
 				5D8F0C9424CAD866B919F71A /* ConverseCallAttributes.swift in Sources */,
+				04FA7A7797684B09A444736F /* ConverseTheme.swift in Sources */,
 				FF22B8008034520E6AD42707 /* PCMPlayer.swift in Sources */,
+				6A1DF395884EA2E698B99AE3 /* SettingsView.swift in Sources */,
 				EDD151F6B6CD3C1859B7922E /* StartConversationIntent.swift in Sources */,
+				81DF22AD8CCE63887C1327DA /* StatusOrb.swift in Sources */,
 				60434C9027A7D1A82CFD3DBE /* WebSocketTransport.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
