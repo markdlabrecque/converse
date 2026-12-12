@@ -59,7 +59,8 @@ Run those separately using the instructions in the server and iOS READMEs.
 Runs `swift run ConverseServer serve` bound to the Mac's Tailscale IPv4 address
 (`tailscale ip -4`) on port 8080, never `0.0.0.0`. Defaults:
 `CONVERSE_AGENT_BASE_URL=http://localhost:11434/v1` and
-`CONVERSE_AGENT_MODEL=llama3.2`; values already in the environment win. A
+`CONVERSE_AGENT_MODEL=llama3.2`, and `CONVERSE_HISTORY_DIR=<repo>/server/.history`
+(git-ignored, created if missing); values already in the environment win. A
 non-empty `CONVERSE_BIND_HOST` is kept instead of asking Tailscale; the script
 exits with an error if no address is available. If `CONVERSE_KOKORO_URL` is set
 (optionally with `CONVERSE_KOKORO_VOICE`) it is passed through; otherwise the

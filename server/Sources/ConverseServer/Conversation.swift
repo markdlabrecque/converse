@@ -113,16 +113,9 @@ final class Conversation: @unchecked Sendable {
     private let agent: any Agent
     private let logger: Logger
     private let timeout: TimeAmount
-    // Per-connection history, touched only on the socket's event loop. Never persisted.
-    private var history: [ChatMessage] = []
-    private static let maxHistoryMessages = 40
-
-    /// Drops the oldest whole user/assistant pairs so the history still starts with a user message.
-    static func trimmed(_ history: [ChatMessage]) -> [ChatMessage] {
-        var result = history
-        while result.count > maxHistoryMessages { result.removeFirst(2) }
-        return result
-    }
+    /// The phone's lowercased UUID; its history lives in `history`, not in this object.
+    private let phone: String
+    private let history: HistoryStore
 
     private let openedAt = Date()
     private var turnsCompleted = 0
@@ -142,6 +135,7 @@ final class Conversation: @unchecked Sendable {
 
     init(
         socket: WebSocket, timeout: TimeAmount, agent: any Agent,
+        phone: String, history: HistoryStore,
         logger: Logger = Logger(label: "converse.conversation"),
         synthesize: @escaping SynthesizeStream,
         consume: ConsumePCM? = nil,
@@ -152,6 +146,8 @@ final class Conversation: @unchecked Sendable {
         self.logger = logger
         self.timeout = timeout
         self.agent = agent
+        self.phone = phone
+        self.history = history
         self.synthesize = consume ?? { text, consumer in
             for try await piece in try await synthesize(text) {
                 try Task.checkCancellation()
@@ -164,9 +160,22 @@ final class Conversation: @unchecked Sendable {
         // socket's permanent message callbacks.
         socket.onClose.whenComplete { _ in
             self.disconnected()
+            self.history.release(phone: self.phone, owner: self)
             self.logClosed()
         }
         logger.info("Connection opened", metadata: ["at": "\(Self.timestamp(openedAt))"])
+        // The newest connection for a phone takes over; the older one closes normally and its
+        // unfinished turn stores nothing, because only the owner may append.
+        if let previous = history.claim(phone: phone, owner: self) as? Conversation {
+            previous.socket.eventLoop.execute { previous.replaced() }
+        }
+    }
+
+    private func replaced() {
+        guard state != .closed else { return }
+        logger.info("Connection replaced by a newer connection from the same phone")
+        disconnected()
+        socket.close(code: .normalClosure, promise: nil)
     }
 
     /// Logs the close once, however it happened. Metadata carries no message text or audio.
@@ -191,15 +200,30 @@ final class Conversation: @unchecked Sendable {
             let userText = try ConversationProtocol.userText(from: frame)
             state = .active
             deadline = socket.eventLoop.scheduleTask(in: timeout) { self.close() }
-            history.append(ChatMessage(role: .user, content: userText))
-            history = Self.trimmed(history)
-            let snapshot = history
-            logger.info("Turn started", metadata: ["userBytes": "\(userText.utf8.count)", "historyMessages": "\(snapshot.count)"])
-            agentTurn = Task { [agent] in
+            let userBytes = userText.utf8.count
+            // File access runs off the event loop. The file is re-read every turn.
+            agentTurn = Task { [agent, history, phone, logger] in
                 do {
-                    let reply = try await agent.reply(to: snapshot)
+                    let stored = try history.load(phone: phone)
+                    let storedBytes = HistoryStore.bytes(stored)
+                    guard storedBytes + userBytes <= history.maxBytes else {
+                        self.socket.eventLoop.execute { self.historyFull(bytes: storedBytes, messages: stored.count) }
+                        return
+                    }
+                    logger.info("Turn started", metadata: [
+                        "userBytes": "\(userBytes)",
+                        "historyMessages": "\(stored.count)", "historyBytes": "\(storedBytes)",
+                    ])
+                    let reply = try await agent.reply(to: stored + [ChatMessage(role: .user, content: userText)])
                     try Task.checkCancellation()
-                    self.socket.eventLoop.execute { self.deliver(reply) }
+                    let check = try history.fits(phone: phone, adding: userBytes + reply.utf8.count)
+                    self.socket.eventLoop.execute {
+                        if check.fits {
+                            self.deliver(user: userText, reply: reply, historyBytes: check.bytes, historyMessages: check.count)
+                        } else {
+                            self.historyFull(bytes: check.bytes, messages: check.count)
+                        }
+                    }
                 } catch {
                     self.socket.eventLoop.execute { self.agentFailed(error) }
                 }
@@ -207,18 +231,20 @@ final class Conversation: @unchecked Sendable {
         } catch { close() }
     }
 
-    private func deliver(_ reply: String) {
+    private func deliver(user: String, reply: String, historyBytes: Int, historyMessages: Int) {
         guard state == .active else { return }
         agentTurn = nil
         do {
             let text = try ConversationProtocol.json(["type": "agent.text", "text": reply])
-            history.append(ChatMessage(role: .assistant, content: reply))
-            logger.info("Agent replied", metadata: ["replyBytes": "\(reply.utf8.count)"])
+            logger.info("Agent replied", metadata: [
+                "replyBytes": "\(reply.utf8.count)",
+                "historyMessages": "\(historyMessages)", "historyBytes": "\(historyBytes)",
+            ])
             send(text).whenComplete { result in
                 guard self.state == .active else { return }
                 switch result {
                 case .failure: self.close()
-                case .success: self.startSynthesis(reply)
+                case .success: self.store(user: user, reply: reply)
                 }
             }
         } catch {
@@ -227,13 +253,51 @@ final class Conversation: @unchecked Sendable {
         }
     }
 
+    /// The reply has been written: store the turn, then speak it. Only the phone's current
+    /// connection stores; one that was replaced meanwhile stores nothing.
+    private func store(user: String, reply: String) {
+        synthesis = Task { [history, phone] in
+            let result = Result(catching: { try history.append(phone: phone, user: user, reply: reply, owner: self) })
+            self.socket.eventLoop.execute {
+                guard self.state == .active else { return }
+                self.synthesis = nil
+                switch result {
+                case .success(true): self.startSynthesis(reply)
+                case .success(false): self.close()
+                case .failure(let error):
+                    // History errors carry sizes and reasons only, never message text.
+                    self.logger.error("Turn could not be stored", metadata: ["reason": "\(error)"])
+                    self.fail(error)
+                }
+            }
+        }
+    }
+
     private func agentFailed(_ error: Error) {
         guard state == .active else { return }
         agentTurn = nil
         if error is CancellationError { return close() }
-        // Error descriptions carry status codes and types only, never message text.
-        logger.error("Agent request failed", metadata: ["reason": "\(error)"])
+        // Error descriptions carry status codes, types and sizes only, never message text.
+        if error is HistoryError {
+            logger.error("Conversation history unavailable", metadata: ["reason": "\(error)"])
+        } else {
+            logger.error("Agent request failed", metadata: ["reason": "\(error)"])
+        }
         fail(error)
+    }
+
+    /// Storing this turn would pass the cap: nothing is stored and the agent's reply, if any,
+    /// is not sent. The phone hears why, then the connection closes.
+    private func historyFull(bytes: Int, messages: Int) {
+        guard state == .active else { return }
+        agentTurn = nil
+        logger.error("Conversation history is full", metadata: [
+            "cap": "\(history.maxBytes)", "historyBytes": "\(bytes)", "historyMessages": "\(messages)",
+        ])
+        failureType = "historyFull"
+        disconnected()
+        let frame = (try? ConversationProtocol.json(["type": "history.full"])) ?? #"{"type":"history.full"}"#
+        send(frame).whenComplete { _ in self.socket.close(code: .normalClosure, promise: nil) }
     }
 
     // Tell the client the server failed (close code 1011), not that it broke a rule.
@@ -336,12 +400,14 @@ func configure(
     turnTimeout: TimeAmount? = nil,
     synthesize: Conversation.Synthesize? = nil,
     stream: Conversation.SynthesizeStream? = nil,
-    agent: (any Agent)? = nil
+    agent: (any Agent)? = nil,
+    history: HistoryStore? = nil
 ) throws {
     // Validate configuration at startup, before the HTTP client is created.
     let environment = ProcessInfo.processInfo.environment
     let config = try ConversationConfig(environment: environment, turnTimeout: turnTimeout)
     let kokoro = try KokoroConfig(environment: environment)
+    let historyStore = try history ?? HistoryStore(config: HistoryConfig(environment: environment))
     // AsyncHTTPClient has no default read timeout, but its connection timeout defaults to 10s.
     if agent == nil {
         app.http.client.configuration.timeout.connect = config.turnTimeout
@@ -372,11 +438,16 @@ func configure(
     } else {
         consumeAudio = nil
     }
-    app.get("conversation") { _ -> Response in
+    app.get("conversation") { req -> Response in
+        // Refused before the upgrade: every connection names its phone.
+        guard let value = req.query[String.self, at: "phone"], let phone = HistoryStore.phoneKey(value) else {
+            throw Abort(.badRequest, reason: "query item phone must be a UUID")
+        }
         let response = Response(status: .switchingProtocols)
         response.upgrader = ConversationUpgrader { socket in
             _ = Conversation(
-                socket: socket, timeout: config.turnTimeout, agent: agent, logger: app.logger,
+                socket: socket, timeout: config.turnTimeout, agent: agent,
+                phone: phone, history: historyStore, logger: app.logger,
                 synthesize: streamAudio,
                 consume: consumeAudio
             )

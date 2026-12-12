@@ -21,8 +21,9 @@ final class ConnectionLifecycleTests: XCTestCase {
             let channel = EmbeddedChannel()
             try channel.connect(to: SocketAddress(ipAddress: "127.0.0.1", port: 8080)).wait()
             let weakConversation = WeakConversation()
+            let history = try temporaryHistory()
             let configured = WebSocket.server(on: channel) { socket in
-                let conversation = Conversation(socket: socket, timeout: .seconds(10), agent: EchoTestAgent(), synthesize: SpeechAudio.stream(wrapping: { _ in Data([0, 0]) }))
+                let conversation = Conversation(socket: socket, timeout: .seconds(10), agent: EchoTestAgent(), phone: testPhone, history: history, synthesize: SpeechAudio.stream(wrapping: { _ in Data([0, 0]) }))
                 weakConversation.value = conversation
             }
             channel.embeddedEventLoop.run()
@@ -40,11 +41,12 @@ final class ConnectionLifecycleTests: XCTestCase {
 
     func testConnectionOpenAndCloseAreLoggedWithoutMessageText() async throws {
         let capture = LogCapture()
+        let history = try temporaryHistory()
         let app = try await Application.make(.testing)
         app.get("conversation") { _ -> Response in
             let response = Response(status: .switchingProtocols)
             response.upgrader = ConversationUpgrader { socket in
-                _ = Conversation(socket: socket, timeout: .seconds(10), agent: EchoTestAgent(),
+                _ = Conversation(socket: socket, timeout: .seconds(10), agent: EchoTestAgent(), phone: testPhone, history: history,
                     logger: Logger(label: "test", factory: { _ in capture }),
                     synthesize: SpeechAudio.stream(wrapping: { _ in Data([0, 0]) }))
             }
@@ -53,7 +55,7 @@ final class ConnectionLifecycleTests: XCTestCase {
         do {
             try await app.server.start(address: .hostname("127.0.0.1", port: 0))
             let port = try XCTUnwrap(app.http.server.shared.localAddress?.port)
-            let socket = try await TestWebSocket.connect(to: URL(string: "ws://127.0.0.1:\(port)/conversation")!)
+            let socket = try await TestWebSocket.connect(to: URL(string: "ws://127.0.0.1:\(port)/conversation?phone=\(testPhone)")!)
             defer { socket.cancel(with: .goingAway, reason: nil) }
             try await socket.send(.string("{\"type\":\"user.text\",\"text\":\"zebra-secret-phrase\"}"))
             for _ in 0..<10 {
@@ -95,6 +97,7 @@ final class ConnectionLifecycleTests: XCTestCase {
         enum Stop: CaseIterable { case disconnect, deadline, failedWrite }
         struct FailedWrite: Error {}
         for stop in Stop.allCases {
+            let history = try temporaryHistory()
             let app = try await Application.make(.testing)
             let cleanup = expectation(description: "suspended producer exits")
             let (attempts, feed) = AsyncStream<EventLoopPromise<Void>>.makeStream()
@@ -103,7 +106,7 @@ final class ConnectionLifecycleTests: XCTestCase {
                 let response = Response(status: .switchingProtocols)
                 response.upgrader = ConversationUpgrader { socket in
                     _ = Conversation(socket: socket, timeout: stop == .deadline ? .seconds(1) : .seconds(10),
-                        agent: EchoTestAgent(), synthesize: { _ in fatalError("consumer expected") },
+                        agent: EchoTestAgent(), phone: testPhone, history: history, synthesize: { _ in fatalError("consumer expected") },
                         consume: { _, consume in
                             defer { cleanup.fulfill() }
                             try await consume(Data([1, 2]))
@@ -127,7 +130,7 @@ final class ConnectionLifecycleTests: XCTestCase {
                 try await app.server.start(address: .hostname("127.0.0.1", port: 0))
                 let port = try XCTUnwrap(app.http.server.shared.localAddress?.port)
                 defer { feed.finish() }
-                let socket = try await TestWebSocket.connect(to: URL(string: "ws://127.0.0.1:\(port)/conversation")!)
+                let socket = try await TestWebSocket.connect(to: URL(string: "ws://127.0.0.1:\(port)/conversation?phone=\(testPhone)")!)
                 defer { socket.cancel(with: .goingAway, reason: nil) }
                 let watchdog = Task {
                     try await Task.sleep(nanoseconds: 15_000_000_000)
@@ -258,7 +261,7 @@ final class ConnectionLifecycleTests: XCTestCase {
             try configure(app, turnTimeout: turnTimeout, synthesize: { _ in
                 try await Task.sleep(nanoseconds: 30_000_000_000)
                 return Data([0, 0])
-            }, agent: EchoTestAgent())
+            }, agent: EchoTestAgent(), history: try temporaryHistory())
             try await app.server.start(address: .hostname("127.0.0.1", port: 0))
             let port = try XCTUnwrap(app.http.server.shared.localAddress?.port)
             let peer = try RawPeer(port: port)
@@ -359,7 +362,7 @@ private final class RawPeer {
                 }
             }
             guard result == 0 else { throw POSIXError(.ECONNREFUSED) }
-            try write(Data(("GET /conversation HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").utf8))
+            try write(Data(("GET /conversation?phone=\(testPhone) HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").utf8))
             var response = Data()
             while !response.suffix(4).elementsEqual([13, 10, 13, 10]) {
                 let byte = try read(upTo: 1)
