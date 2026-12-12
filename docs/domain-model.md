@@ -9,18 +9,19 @@ Use [GLOSSARY.md](../GLOSSARY.md) for definitions. This document describes relat
 The iPhone and server use the same interaction language. They are not separate domain contexts just because they run on different devices.
 
 ```text
-Session
-  conversation history shared across its conversations
-  Conversation, zero or more over the session's lifetime
-    Turn, repeated sequentially
-      User utterance
-        Transcript, provisional during recognition, finalized before submission
-      Agent reply
-        Reply text
-        Spoken rendering using a voice
+Phone
+  Conversation history, persistent, shared by all of the phone's sessions
+  Session, at most one connected at a time
+    Conversation, zero or more over the session's lifetime
+      Turn, repeated sequentially
+        User utterance
+          Transcript, provisional during recognition, finalized before submission
+        Agent reply
+          Reply text
+          Spoken rendering using a voice
 ```
 
-This is a conceptual relationship diagram, not a storage schema. A session may end before any conversation starts. A conversation may end without submitting an utterance, and a submitted turn may be interrupted before its reply is heard. Conversations and turns are not persisted records in the current implementation.
+This is a conceptual relationship diagram, not a storage schema. A session may end before any conversation starts. A conversation may end without submitting an utterance, and a submitted turn may be interrupted before its reply is heard. Conversations and turns are not persisted records in the current implementation; only the history's message text is stored.
 
 ## Boundaries agreed for this model
 
@@ -35,7 +36,7 @@ These naming choices were confirmed with the owner. They clarify the model witho
 
 In the current implementation, a successful connection establishes a session. It does not start microphone capture. Starting a conversation activates the sequential listen/reply loop in that session.
 
-Ending a conversation can leave the session available for another conversation. Earlier context is then still available to the agent. Disconnecting ends both the conversation and the session; connecting again establishes a new session with no retained history from the old one.
+Ending a conversation can leave the session available for another conversation. Earlier context is then still available to the agent. Disconnecting ends both the conversation and the session; connecting again establishes a new session that continues the phone's stored history.
 
 There is an important implementation constraint. The protocol has no way to cancel one unfinished reply while preserving the session. If the user ends a conversation before reply delivery is complete, the app disconnects. In that case End conversation ends the session too. Once delivery is complete, stopping the remaining playback can preserve the session.
 
@@ -58,14 +59,14 @@ End conversation
   otherwise: stop listening/playback, retain session
 
 Disconnect
-  end conversation and call, discard session context
+  end conversation and call; the phone's history stays on the server
 
 Call ended by iOS (End control, headset, another call)
   in the foreground: as End conversation
   in the background: as Disconnect
 ```
 
-The server does not receive Start conversation or End conversation events. It cannot identify or count the separate conversations within a session. The app tracks whether a conversation is active; the server retains history for the connection.
+The server does not receive Start conversation or End conversation events. It cannot identify or count the separate conversations within a session. The app tracks whether a conversation is active; the server retains history for the phone, across its connections and server restarts.
 
 ## A conversation is carried by a call
 
@@ -109,11 +110,11 @@ Playback-start notification means the player node started. It is not a claim tha
 
 ## Conversation history is context, not a hearing record
 
-The server adds the user's accepted text to history before asking the agent for a reply. It adds the reply text before speech synthesis and playback finish. It does not wait for confirmation that the user heard the answer.
+The server asks the agent for a reply using the phone's stored history plus the user's accepted text. It stores the user text and the reply text together once the reply text has been sent to the phone, before speech synthesis and playback finish. It does not wait for confirmation that the user heard the answer. A turn interrupted before the reply text is sent stores nothing.
 
-Consequently, a reply stopped after delivery can remain in history even though the user did not hear all of it. Another conversation in the same session can use that reply as context. There is no heard/unheard flag or completed-turn ledger in the current model.
+Consequently, a reply stopped after delivery can remain in history even though the user did not hear all of it. Any later conversation from the same phone, in this session or a later one, can use that reply as context. There is no heard/unheard flag or completed-turn ledger in the current model.
 
-History is bounded and held in memory. The server retains at most 40 user/agent messages and removes older whole pairs as new contributions arrive. It does not retain every contribution indefinitely. Disconnecting discards that history, and neither audio nor a durable conversation transcript is stored by Converse.
+History belongs to the phone, not to a connection. The server keeps it as message text on its own disk, one file per phone identifier, across disconnects and restarts. It is never trimmed or summarized: once storing a turn would pass the configured cap, the server refuses the turn and the phone hears that the history is full. Only the server's `delete-history` command removes it. A newer connection from the same phone replaces the older one. Audio is never stored.
 
 The agent, recognizer and voice have different roles. The recognizer supplies the user's text; the agent generates an answer using available context; the voice renders that answer as speech. A speech-synthesis failure is not permission to change voices automatically. Current configuration details belong in [the server guide](../server/README.md).
 
@@ -139,7 +140,9 @@ These are model expectations and code-derived behavior, not a new record of exec
 | A final transcript contains a recognition mistake | It is still finalized text; finalization is not a guarantee of linguistic accuracy |
 | The server or audio source fails after some speech was delivered | The turn fails; partial speech is not successful completion and no automatic voice fallback is allowed |
 | A callback from a stopped reply arrives after another reply starts | It belongs to the old interaction and must not complete the new turn or restart listening |
-| The user disconnects and manually connects again | A new session begins; old history and unfinished turns are not resumed |
+| The user disconnects and manually connects again | A new session begins and continues the phone's stored history; unfinished turns were not stored and are not resumed |
+| Storing a turn would pass the history cap | The server sends `history.full` and closes; nothing is stored and the conversation ends as failed until the history is deleted on the server |
+| The same phone connects again while an older connection is open | The newer connection replaces the older one, whose unfinished turn stores nothing |
 
 ## Mapping the language to the code
 
@@ -147,7 +150,8 @@ Existing names do not all match this model. Use this table when reading the code
 
 | Domain concept or boundary | Current implementation | Naming caveat |
 | --- | --- | --- |
-| Session and history | Server [`Conversation`](../server/Sources/ConverseServer/Conversation.swift), one instance per connection | Despite its name, this class covers the session, not one Start-to-End conversation |
+| Session | Server [`Conversation`](../server/Sources/ConverseServer/Conversation.swift), one instance per connection | Despite its name, this class covers the session, not one Start-to-End conversation |
+| Conversation history | Server [`HistoryStore`](../server/Sources/ConverseServer/HistoryStore.swift), one file per phone identifier | It also records which connection currently owns each phone |
 | Active conversation | iPhone [`SessionController`](../ios/Converse/Core/SessionController.swift), `isConversationActive`, `startConversation`, `endConversation` | The controller manages both session and conversation lifetimes |
 | User utterance and transcript | [`SpeechCapture`](../ios/Converse/Core/SessionController.swift), [`AppleSpeechCapture`](../ios/Converse/App/AppleSpeechCapture.swift) | Capture comments sometimes call the user's contribution a turn; prefer utterance in new documentation |
 | Agent and reply text | Server [`Agent`](../server/Sources/ConverseServer/Agent.swift), `reply(to:)`, `ChatMessage` | Agent is the answering participant, not the synthesizer or voice |
