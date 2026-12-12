@@ -10,6 +10,7 @@ enum ResponseEvent: Equatable {
     case text
     case audio(Data)
     case done
+    case historyFull
 }
 
 /// Validates the frames of a single response, in order. Holds counts only, never audio.
@@ -33,6 +34,10 @@ struct ResponseAccumulator {
             }
             hasText = true
             return .text
+        case "history.full":
+            guard !hasText, chunks == 0, message.keys == ["type"] else { throw ResponseError.invalid }
+            completed = true
+            return .historyFull
         case "agent.audio":
             guard hasText, message.keys == ["type", "sequence", "data"],
                   message.sequence == chunks, let encoded = message.data,

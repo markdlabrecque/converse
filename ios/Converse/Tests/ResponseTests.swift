@@ -27,6 +27,24 @@ final class ResponseDecodingTests: XCTestCase {
         XCTAssertEqual(try response.consume(done(2)), .done)
     }
 
+    func testHistoryFullIsAcceptedOnlyAsTheExactFirstFrame() throws {
+        var response = ResponseAccumulator()
+        XCTAssertEqual(try response.consume(frame(["type": "history.full"])), .historyFull)
+        XCTAssertThrowsError(try response.consume(text()))
+        for message in [try frame(["type": "history.full", "extra": 1]),
+                        try frame(["type": "history.full", "text": "x"])] {
+            var fresh = ResponseAccumulator()
+            XCTAssertThrowsError(try fresh.consume(message))
+        }
+        var afterText = ResponseAccumulator()
+        _ = try afterText.consume(text())
+        XCTAssertThrowsError(try afterText.consume(frame(["type": "history.full"])))
+        var afterAudio = ResponseAccumulator()
+        _ = try afterAudio.consume(text())
+        _ = try afterAudio.consume(audio())
+        XCTAssertThrowsError(try afterAudio.consume(frame(["type": "history.full"])))
+    }
+
     func testMalformedFramesAndUnexpectedOrderAreRejected() throws {
         let invalid: [URLSessionWebSocketTask.Message] = [
             .string("{"), .string("[]"), .data(Data()),

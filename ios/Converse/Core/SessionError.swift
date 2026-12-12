@@ -12,6 +12,7 @@ public enum SessionError: Error, Equatable {
     case tooLong
     case sendFailed
     case playbackFailed
+    case historyFull
 
     /// Text for the phone screen.
     public var phoneText: String {
@@ -27,6 +28,7 @@ public enum SessionError: Error, Equatable {
         case .tooLong: return "That was too long to send. Try a shorter turn."
         case .sendFailed: return "Sending to the server failed."
         case .playbackFailed: return "Audio playback failed."
+        case .historyFull: return "Conversation history is full."
         }
     }
 
@@ -42,6 +44,7 @@ public enum SessionError: Error, Equatable {
         case .tooLong: return "That was too long to send."
         case .sendFailed: return "Sending to your server failed."
         case .playbackFailed: return "The reply could not be played."
+        case .historyFull: return "Conversation history is full."
         }
     }
 }

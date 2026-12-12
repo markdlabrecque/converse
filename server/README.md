@@ -122,6 +122,8 @@ The server trims whitespace and sends the text, with this connection's earlier t
 - `agent.audio` with zero-based `sequence` and base64 `data`. The decoded bytes are headerless, 24 kHz mono signed 16-bit little-endian PCM.
 - `agent.done` with `chunks` equal to the number of audio messages sent.
 
+The phone adds the query item `phone=<UUID>` (a random per-phone identifier) to the connection URL, next to any other query items. As the first and only frame of a response, a server may send `{"type":"history.full"}` (no other keys): the phone speaks "Conversation history is full", does not reconnect, and ends the conversation as failed.
+
 The iPhone receives while playing on one audio engine per reply. It starts at 9600 PCM bytes, about 200 ms, or flushes a shorter completed reply at EOF. It keeps capture off during buffering, playback and temporary underruns. A turn finishes only after validated `agent.done` AND actual playback of the last scheduled sample. An empty queue before done is not completion. Neither multiple network frames nor first wire audio proves early speaker output.
 
 End conversation before validated done stops playback and disconnects to cancel unfinished server work. After done, End stops queued playback but can keep the connection ready. Backgrounding, disconnect and audio interruption stop capture/playback; stale callbacks cannot restart them. There is no barge-in, automatic reconnect or voice fallback.

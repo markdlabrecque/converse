@@ -65,6 +65,73 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(session.state, .ready)
     }
 
+    // MARK: Phone identifier and full history
+
+    func testPhoneIdentifierIsAUUIDAndSurvivesRelaunch() {
+        makeSession()
+        let id = session.phoneIdentifier
+        XCTAssertNotNil(UUID(uuidString: id))
+        XCTAssertEqual(session.phoneIdentifier, id)
+        let reloaded = SessionController(defaults: defaults, transport: FakeTransport(),
+                                         recognition: FakeSpeech(), timer: FakeTimer(),
+                                         silenceTimer: FakeTimer(), player: FakePlayer(),
+                                         call: FakeCall(), retryTimer: FakeTimer(),
+                                         windowTimer: FakeTimer(), connectTimer: FakeTimer(),
+                                         speaker: FakeSpeaker())
+        XCTAssertEqual(reloaded.phoneIdentifier, id)
+    }
+
+    func testConnectAndReconnectCarryThePhoneIdentifierAlongsideOtherQueryItems() async {
+        makeSession()
+        session.serverURL = "ws://100.100.100.100:8080/conversation?token=abc"
+        await session.connect()
+        await session.startConversation()
+        let expected = "ws://100.100.100.100:8080/conversation?token=abc&phone=\(session.phoneIdentifier)"
+        XCTAssertEqual(transport.url?.absoluteString, expected)
+        await dropConnection()
+        await fireRetry()
+        XCTAssertEqual(transport.connects, 2)
+        XCTAssertEqual(transport.url?.absoluteString, expected)
+    }
+
+    func testHistoryFullSpeaksThePhraseAndEndsFailedWithoutReconnecting() async throws {
+        makeSession()
+        await startActive()
+        let id = call.id(0)
+        await session.submitCapture()
+        transport.frames = [.string(#"{"type":"history.full"}"#)]
+        try await waitUntil("history full") { self.session.error == .historyFull }
+        await settle()
+        XCTAssertEqual(speaker.phrases, [.historyFull])
+        XCTAssertEqual(FixedPhrase.historyFull.rawValue, "Conversation history is full")
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertNil(retry.action)
+        XCTAssertFalse(speaker.phrases.contains(.reconnecting))
+        XCTAssertTrue(call.ends.isEmpty)
+        speaker.finishSpeaking()
+        XCTAssertEqual(call.ends, [.init(id: id, failed: true)])
+        speaker.finishSpeaking()
+        window.fire()
+        await settle()
+        XCTAssertEqual(call.ends.count, 1)
+        XCTAssertEqual(transport.connects, 1)
+        XCTAssertEqual(speech.starts, 1)
+    }
+
+    func testHistoryFullPhraseLimitStillEndsTheCall() async throws {
+        makeSession()
+        await startActive()
+        let id = call.id(0)
+        await session.submitCapture()
+        transport.frames = [.string(#"{"type":"history.full"}"#)]
+        try await waitUntil("history full") { self.session.error == .historyFull }
+        await settle()
+        window.fire()
+        await settle()
+        XCTAssertEqual(call.ends, [.init(id: id, failed: true)])
+    }
+
     func testURLPersistsAndDefaultIsExample() async {
         makeSession()
         XCTAssertEqual(session.serverURL, SessionController.exampleURL)
@@ -87,7 +154,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertFalse(session.isConversationActive)
         await session.connect()
         XCTAssertEqual(transport.connects, 1)
-        XCTAssertEqual(transport.url?.absoluteString, session.serverURL)
+        XCTAssertEqual(transport.url?.absoluteString, session.serverURL + "?phone=" + session.phoneIdentifier)
         session.disconnect()
         XCTAssertEqual(session.state, .disconnected)
         XCTAssertEqual(transport.disconnects, 1)
@@ -132,7 +199,8 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertLessThanOrEqual(frame.utf8.count, 32768)
         XCTAssertTrue(logs.isEmpty)
         XCTAssertEqual(defaults.persistentDomain(forName: defaultsName) as? [String: String],
-                       [SessionController.urlDefaultsKey: session.serverURL])
+                       [SessionController.urlDefaultsKey: session.serverURL,
+                        SessionController.phoneIdentifierDefaultsKey: session.phoneIdentifier])
     }
 
     func testEmptyResultsReturnToReadyWithoutSending() async {
@@ -407,7 +475,7 @@ final class SessionControllerTests: XCTestCase {
         let start = try await acceptedStart()
         await fulfillment(of: [held], timeout: 2)
         XCTAssertEqual(session.state, .connecting)
-        XCTAssertEqual(transport.url?.absoluteString, defaults.string(forKey: SessionController.urlDefaultsKey))
+        XCTAssertEqual(transport.url?.absoluteString, defaults.string(forKey: SessionController.urlDefaultsKey)! + "?phone=" + session.phoneIdentifier)
         XCTAssertEqual(speech.starts, 0)
         guard case .alreadyInProgress = await requestStart() else { return XCTFail("Duplicate Start was accepted") }
         transport.pendingConnect?.resume()
@@ -1855,7 +1923,7 @@ extension SessionControllerTests {
         }
         XCTAssertEqual(delays, [1, 2, 4, 8, 8, 8])
         XCTAssertEqual(transport.connects, 6)
-        XCTAssertEqual(transport.url?.absoluteString, session.serverURL)
+        XCTAssertEqual(transport.url?.absoluteString, session.serverURL + "?phone=" + session.phoneIdentifier)
         XCTAssertEqual(session.state, .reconnecting)
     }
 

@@ -105,6 +105,7 @@ public protocol ConversationCall: AnyObject {
 public enum FixedPhrase: String {
     case reconnecting = "Reconnecting"
     case connectionLost = "Connection lost"
+    case historyFull = "Conversation history is full"
 }
 
 /// Speaks a fixed phrase. After `stop()` returns, a pending completion is never called.
@@ -122,6 +123,7 @@ public final class SessionController: ObservableObject {
 
     public static let exampleURL = "ws://<Mac Tailscale IP>:8080/conversation"
     public static let urlDefaultsKey = "conversationURL"
+    public static let phoneIdentifierDefaultsKey = "phoneIdentifier"
     /// Silence after speech that ends a turn.
     public static let silenceSeconds: TimeInterval = 2.5
     /// Hard limit for one captured turn.
@@ -240,6 +242,16 @@ public final class SessionController: ObservableObject {
         }
     }
 
+    /// Random per-phone identifier, created on first use and kept in UserDefaults.
+    /// Sent as the `phone` query item; never shown.
+    public var phoneIdentifier: String {
+        if let existing = defaults.string(forKey: Self.phoneIdentifierDefaultsKey),
+           UUID(uuidString: existing) != nil { return existing }
+        let created = UUID().uuidString
+        defaults.set(created, forKey: Self.phoneIdentifierDefaultsKey)
+        return created
+    }
+
     public var statusText: String {
         switch state {
         case .disconnected: return "Disconnected"
@@ -267,6 +279,19 @@ public final class SessionController: ObservableObject {
         guard let url = URL(string: value), ["ws", "wss"].contains(url.scheme?.lowercased() ?? ""),
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
               url.fragment == nil else {
+            log("Invalid WebSocket URL")
+            self.error = .invalidURL
+            return
+        }
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            log("Invalid WebSocket URL")
+            self.error = .invalidURL
+            return
+        }
+        var items = (components.queryItems ?? []).filter { $0.name != "phone" }
+        items.append(URLQueryItem(name: "phone", value: phoneIdentifier))
+        components.queryItems = items
+        guard let url = components.url else {
             log("Invalid WebSocket URL")
             self.error = .invalidURL
             return
@@ -748,6 +773,9 @@ public final class SessionController: ObservableObject {
                             self.playbackFailed()
                             return
                         }
+                    case .historyFull:
+                        self.historyFull()
+                        return
                     case .done:
                         if reply.interrupted {
                             self.reply?.networkFinished = true
@@ -856,6 +884,47 @@ public final class SessionController: ObservableObject {
             notice("Reconnect attempt \(n + 1) at \(secondsSinceDrop()) seconds: failed \(failure.domain) code \(failure.code)")
             log("WebSocket reconnect failed")
             scheduleAttempt(n + 1, window: window)
+        }
+    }
+
+    /// The server has no room left for this phone's history. No reconnect: speak, then end failed.
+    private func historyFull() {
+        notice("Conversation ended: history full")
+        connectionID = UUID()
+        transport.onDisconnect = nil
+        receiver?.cancel()
+        receiver = nil
+        transport.disconnect()
+        cancelOverlapCapture()
+        captureID = nil
+        isFinalizing = false
+        isPreparing = false
+        timer.cancel()
+        silenceTimer.cancel()
+        recognition.cancel()
+        heldText = nil
+        clearReply()
+        retryTimer.cancel()
+        reconnectWindowID = nil
+        isConversationActive = false
+        conversationStartedAt = nil
+        state = .disconnected
+        error = .historyFull
+        guard let id = callID else { return }
+        let token = UUID()
+        connectionLostID = token
+        let finish: @MainActor () -> Void = { [weak self] in
+            guard let self, self.connectionLostID == token else { return }
+            self.connectionLostID = nil
+            if self.callID == id { self.endCall(failed: true) }
+        }
+        speaker.speak(.historyFull, completion: finish)
+        windowTimer.schedule(after: Self.connectionLostPhraseLimitSeconds) { [weak self] in
+            Task { @MainActor in
+                guard let self, self.connectionLostID == token else { return }
+                self.speaker.stop()
+                finish()
+            }
         }
     }
 
