@@ -11,6 +11,7 @@ let package = Package(
             name: "ConverseCoreTests", dependencies: ["ConverseCore"], path: ".",
             exclude: ["Core", "App/CallKitCall.swift", "App/ContentView.swift",
                       "App/ConverseApp.swift", "App/StartConversationIntent.swift",
+                      "App/CarPlaySceneDelegate.swift", "App/Converse.entitlements",
                       "App/Info.plist", "Converse.xcodeproj",
                       "README.md", "project.yml", "scripts", "Shared", "Widgets"],
             sources: ["Tests", "App/WebSocketTransport.swift", "App/AppleSpeechCapture.swift", "App/PCMPlayer.swift"]
