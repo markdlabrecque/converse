@@ -280,11 +280,11 @@
 					};
 					EA6C5D4BCE66AEB0AAE39CBF = {
 						DevelopmentTeam = QS946Z5WWB;
-						ProvisioningStyle = Automatic;
+						ProvisioningStyle = Manual;
 					};
 					F9A4500542A37198D63AEE7F = {
 						DevelopmentTeam = QS946Z5WWB;
-						ProvisioningStyle = Automatic;
+						ProvisioningStyle = Manual;
 					};
 				};
 			};
@@ -390,6 +390,8 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = App/Converse.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
+				CODE_SIGN_STYLE = Manual;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = QS946Z5WWB;
 				INFOPLIST_FILE = App/Info.plist;
@@ -399,6 +401,7 @@
 				);
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.converse.app;
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Converse Development";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -407,6 +410,8 @@
 		202B3D37680153D26CB9ECF5 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
+				CODE_SIGN_STYLE = Manual;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = QS946Z5WWB;
 				INFOPLIST_FILE = Widgets/Info.plist;
@@ -417,6 +422,7 @@
 				);
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.converse.app.widgets;
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Converse Widgets Development";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -428,6 +434,8 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = App/Converse.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
+				CODE_SIGN_STYLE = Manual;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = QS946Z5WWB;
 				INFOPLIST_FILE = App/Info.plist;
@@ -437,6 +445,7 @@
 				);
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.converse.app;
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Converse Development";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -445,6 +454,8 @@
 		773BED30D3B41062705BB2F3 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
+				CODE_SIGN_STYLE = Manual;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = QS946Z5WWB;
 				INFOPLIST_FILE = Widgets/Info.plist;
@@ -455,6 +466,7 @@
 				);
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.converse.app.widgets;
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Converse Widgets Development";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
