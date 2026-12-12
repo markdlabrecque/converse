@@ -1406,7 +1406,7 @@ final class SessionControllerTests: XCTestCase {
         try await waitUntil("overlap capture") { self.speech.starts == 2 }
         let stops = player.stops
         let limits = timer.schedules
-        player.onRouteChange?()
+        player.routeChange()
         try await waitUntil("listening") { self.session.state == .recording }
         XCTAssertEqual(player.stops, stops + 1)
         XCTAssertEqual(speech.starts, 2, "The overlap capture becomes the turn")
@@ -1436,7 +1436,7 @@ final class SessionControllerTests: XCTestCase {
         player.onStarted?()
         try await waitUntil("overlap capture") { self.speech.starts == 2 }
         try await waitUntil("end stream pending") { self.player.pendingEnd != nil }
-        player.onRouteChange?()
+        player.routeChange()
         try await waitUntil("listening") { self.session.state == .recording }
         for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(session.state, .recording)
@@ -1457,7 +1457,7 @@ final class SessionControllerTests: XCTestCase {
         try await waitUntil("overlap capture") { self.speech.starts == 2 }
         call.setMuted(true)
         let starts = speech.starts
-        player.onRouteChange?()
+        player.routeChange()
         try await waitUntil("ready") { self.session.state == .ready }
         for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(session.state, .ready)
@@ -1479,7 +1479,7 @@ final class SessionControllerTests: XCTestCase {
         try await startReply()
         player.onStarted?()
         try await waitUntil("overlap capture") { self.speech.starts == 2 }
-        player.onRouteChange?()
+        player.routeChange()
         try await waitUntil("listening") { self.session.state == .recording }
         pushReplyFrames(audio: 0, done: true)
         try await waitUntil("frames consumed") { self.transport.frames.isEmpty }
@@ -1870,15 +1870,28 @@ private final class FakePlayer: ConversationPlayer {
     var holdEnd = false
     var failBegin = false
     var pendingEnd: CheckedContinuation<Void, Error>?
+    private var routeStopped = false
+    /// Like PCMPlayer: settles a pending drain with CancellationError, then calls back.
+    func routeChange() {
+        routeStopped = true
+        pendingEnd?.resume(throwing: CancellationError())
+        pendingEnd = nil
+        onRouteChange?()
+    }
     func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
                      onRouteChange: @escaping () -> Void) throws {
         begins += 1
         if failBegin { throw ResponseError.invalid }
+        routeStopped = false
         self.onStarted = onStarted
         self.onRouteChange = onRouteChange
     }
-    func enqueue(pcm: Data) throws { enqueues += 1 }
+    func enqueue(pcm: Data) throws {
+        if routeStopped { throw CancellationError() }
+        enqueues += 1
+    }
     func endStream() async throws {
+        if routeStopped { throw CancellationError() }
         guard holdEnd else { return }
         try await withCheckedThrowingContinuation { pendingEnd = $0 }
     }

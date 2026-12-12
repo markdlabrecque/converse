@@ -552,7 +552,9 @@ public final class SessionController: ObservableObject {
 
     /// The audio route changed during a reply: drop the rest of it like a barge-in and keep
     /// the call. Nothing is spoken and no error is shown.
-    private func playbackRouteChanged() async {
+    /// Everything but resuming listening happens synchronously, so frames and player
+    /// completions that run next already see the reply as interrupted.
+    private func playbackRouteChanged(connection: UUID) {
         guard state == .waiting || state == .playing, let current = reply, !current.interrupted else { return }
         log("Audio route changed during a reply")
         reply?.interrupted = true
@@ -572,7 +574,10 @@ public final class SessionController: ObservableObject {
             scheduleCaptureLimit(capture: id)
         } else {
             state = .ready
-            await resumeListeningIfActive()
+            Task { @MainActor [weak self] in
+                guard let self, self.connectionID == connection else { return }
+                await self.resumeListeningIfActive()
+            }
         }
     }
 
@@ -796,11 +801,7 @@ public final class SessionController: ObservableObject {
                                 }, onRouteChange: { [weak self] in
                                     guard let self, self.connectionID == connection,
                                           self.reply?.id == id else { return }
-                                    Task { @MainActor [weak self] in
-                                        guard let self, self.connectionID == connection,
-                                              self.reply?.id == id else { return }
-                                        await self.playbackRouteChanged()
-                                    }
+                                    self.playbackRouteChanged(connection: connection)
                                 })
                             }
                             guard self.reply?.id == id else { return }
