@@ -128,7 +128,7 @@ final class AppleSpeechCapture: SpeechCapture {
             let input = engine.inputNode
             // Echo cancellation: must be set before the formats are read.
             do { try input.setVoiceProcessingEnabled(true) } catch {
-                Logger(subsystem: "com.converse.app", category: "capture")
+                Logger(subsystem: "com.markdlabrecque.converse", category: "capture")
                     .error("Voice processing could not be enabled")
             }
             let hardware = input.inputFormat(forBus: 0)

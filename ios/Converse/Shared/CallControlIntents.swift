@@ -10,7 +10,7 @@ enum CallControls {
 
     @MainActor static var handler: ((Command) -> Void)?
 
-    static let log = Logger(subsystem: "com.converse.app", category: "live-activity")
+    static let log = Logger(subsystem: "com.markdlabrecque.converse", category: "live-activity")
 }
 
 struct EndCallIntent: LiveActivityIntent {

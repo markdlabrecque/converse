@@ -12,7 +12,7 @@ struct ConverseApp: App {
         let session = SessionController(
             transport: WebSocketTransport(), recognition: AppleSpeechCapture(waitForActivation: waitForCapture),
             timer: DeadlineTimer(), silenceTimer: DeadlineTimer(), player: PCMPlayer(), call: call,
-            log: { message in Logger(subsystem: "com.converse.app", category: "session").error("\(message, privacy: .public)") }
+            log: { message in Logger(subsystem: "com.markdlabrecque.converse", category: "session").error("\(message, privacy: .public)") }
         )
         // Inactivity alone can mean a permission sheet is open. During a call the
         // conversation continues in the background; the call ending stops it.
@@ -37,6 +37,10 @@ struct ConverseApp: App {
     var body: some Scene {
         WindowGroup { ContentView(session: Self.runtime.session) }
     }
+
+    /// The CarPlay scene reads the same session and call as the phone UI.
+    static var session: SessionController { runtime.session }
+    static var call: CallKitCall { runtime.call }
 
     @discardableResult
     static func requestConversationStart() async -> SessionController.StartRequest {

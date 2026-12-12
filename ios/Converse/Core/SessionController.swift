@@ -118,7 +118,7 @@ public final class SessionController: ObservableObject {
     /// True while permissions and the speech model are being prepared.
     @Published public private(set) var isPreparing = false
     /// Latest user-visible error. Never contains transcript text.
-    @Published public private(set) var errorMessage: String?
+    @Published public private(set) var error: SessionError?
     /// True while the user has muted the call. Listening stays off until unmuted.
     @Published public private(set) var isMuted = false
     /// True from the call request at Start until the call ends.
@@ -196,23 +196,23 @@ public final class SessionController: ObservableObject {
     }
 
     private func connectTransport() async {
-        errorMessage = nil
+        self.error = nil
         let value = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: value), ["ws", "wss"].contains(url.scheme?.lowercased() ?? ""),
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
               url.fragment == nil else {
             log("Invalid WebSocket URL")
-            errorMessage = "Enter a valid ws:// or wss:// URL."
+            self.error = .invalidURL
             return
         }
         let id = UUID()
         connectionID = id
         transport.onDisconnect = { [weak self] in
             guard let self, self.connectionID == id else { return }
-            if self.errorMessage == nil {
-                self.errorMessage = self.state == .connecting
-                    ? "Could not connect to the server."
-                    : "The connection to the server failed. Connect again to start a new conversation."
+            if self.error == nil {
+                self.error = self.state == .connecting
+                    ? .couldNotConnect
+                    : .connectionLost
             }
             self.disconnect(failed: true)
         }
@@ -225,7 +225,7 @@ public final class SessionController: ObservableObject {
         } catch {
             guard connectionID == id else { return }
             log("WebSocket connection failed")
-            errorMessage = "Could not connect to the server."
+            self.error = .couldNotConnect
             disconnect(failed: true)
         }
     }
@@ -287,7 +287,7 @@ public final class SessionController: ObservableObject {
             // The handshake can finish while a system prompt has the scene inactive.
             guard await whenActive(isCurrent), isCurrent(), !Task.isCancelled else {
                 if isCurrent(), !Task.isCancelled {
-                    self.errorMessage = "Open Converse and tap Start conversation again."
+                    self.error = .startInterrupted
                 }
                 return
             }
@@ -301,7 +301,7 @@ public final class SessionController: ObservableObject {
     /// call first; capture starts only once iOS has started it.
     public func startConversation() async {
         guard state == .ready, !isConversationActive, callID == nil else { return }
-        errorMessage = nil
+        self.error = nil
         let id = UUID()
         callID = id
         // A Mute while iOS starts the call must hold once the conversation begins.
@@ -315,7 +315,7 @@ public final class SessionController: ObservableObject {
                 // Only the error's domain and code: never its description or user info.
                 let failure = error as NSError
                 log("Call did not start: \(failure.domain) code \(failure.code)")
-                errorMessage = "iOS did not start the call. End any other call and try again."
+                self.error = .callRefused
             }
             return
         }
@@ -501,7 +501,7 @@ public final class SessionController: ObservableObject {
 
     private func captureFailed(_ error: Error?) {
         log("Speech permission or recognition failed")
-        errorMessage = (error as? SpeechCaptureError)?.message ?? SpeechCaptureError.recognitionFailed.message
+        self.error = .capture((error as? SpeechCaptureError) ?? .recognitionFailed)
         // A failing recognizer must not retry in a loop.
         endCall(failed: true)
         isConversationActive = false
@@ -552,7 +552,7 @@ public final class SessionController: ObservableObject {
         }
         guard text.utf8.count <= Self.maxTextBytes else {
             log("Recognized text exceeds \(Self.maxTextBytes) UTF-8 bytes")
-            errorMessage = "That was too long to send. Try a shorter turn."
+            self.error = .tooLong
             state = .ready
             await resumeListeningIfActive()
             return
@@ -577,7 +577,7 @@ public final class SessionController: ObservableObject {
             let data = try JSONEncoder().encode(UserText(text: text))
             guard data.count <= 32768 else {
                 log("Outgoing frame exceeds 32768 UTF-8 bytes")
-                errorMessage = "That was too long to send. Try a shorter turn."
+                self.error = .tooLong
                 state = .ready
                 await resumeListeningIfActive()
                 return
@@ -589,7 +589,7 @@ public final class SessionController: ObservableObject {
         } catch {
             guard connectionID == connection, reply?.id == pendingReply.id else { return }
             log("WebSocket send failed")
-            errorMessage = "Sending to the server failed."
+            self.error = .sendFailed
             disconnect(failed: true)
         }
     }
@@ -648,7 +648,7 @@ public final class SessionController: ObservableObject {
             } catch {
                 guard let self, self.connectionID == connection, !Task.isCancelled else { return }
                 self.log("WebSocket receive or response validation failed")
-                self.errorMessage = "The connection to the server failed."
+                self.error = .receiveFailed
                 self.disconnect(failed: true)
             }
         }
@@ -674,7 +674,7 @@ public final class SessionController: ObservableObject {
 
     private func playbackFailed() {
         log("Audio playback failed")
-        errorMessage = "Audio playback failed."
+        self.error = .playbackFailed
         disconnect(failed: true)
     }
 

@@ -156,6 +156,43 @@ The controller rules are covered by tests with a fake call. The CallKit adapter 
 
 This is an ongoing smoke checklist, not a replacement for full [Slice 4 acceptance](#physical-checklist-and-results). Results above describe the [November 16 session](slice-4-30-device-session.md), not a standing pass for future revisions. The December 10, 2026 owner-reported results describe main at or after `05845eb` only. [#30](https://github.com/markdlabrecque/converse/issues/30) is closed by owner decision with work deferred; [#25](https://github.com/markdlabrecque/converse/issues/25) remains open. Historical failed/unrun automated rows below retain their original provenance; neither current CI nor this session retrospectively passes them.
 
+## CarPlay
+
+Converse has a CarPlay voice-based conversation scene ([#119](https://github.com/markdlabrecque/converse/issues/119)); see the [README's CarPlay section](../ios/Converse/README.md#carplay). The coding agent ran the rows it could in CarPlay Simulator on December 11, 2026; rows that need speech, the lock screen or a car stay Pending until the owner records a result.
+
+Setup for a device build:
+
+1. In the Apple Developer portal, enable the CarPlay voice-based conversational capability (`com.apple.developer.carplay-voice-based-conversation`) on the App ID `com.markdlabrecque.converse`. The widget App ID `com.markdlabrecque.converse.widgets` needs no CarPlay capability.
+2. Create two development provisioning profiles for team `QS946Z5WWB` and install them: `Converse Development` for `com.markdlabrecque.converse` (with the CarPlay capability) and `Converse Widgets Development` for `com.markdlabrecque.converse.widgets`.
+3. Run `xcodegen generate` in `ios/Converse` if `project.yml` changed, and select team `QS946Z5WWB`. The app and widget targets use manual signing for iPhone builds only; simulator builds and unsigned CI builds (`CODE_SIGNING_ALLOWED=NO`) are unaffected.
+4. Automatic signing does not install the app in CarPlay: it cannot produce a profile carrying the entitlement, so the build fails to sign or Converse never appears on the CarPlay screen.
+5. To open CarPlay Simulator, connect the iPhone to the Mac, then in Xcode 27 open Device Hub, choose the iPhone and open CarPlay Simulator.
+6. In Console.app, filter on subsystem `com.markdlabrecque.converse`, category `carplay`, to see the log lines named below.
+
+### CarPlay checklist (#119)
+
+Record the date, Xcode version, iPhone and iOS version, and SHA for each row. Evidence names what a result rests on: source-derived, simulator-observed or device-observed. Rows marked simulator-observed were run by the coding agent at the owner's request (December 11, 2026; Xcode 27.2 (27B52); Device Hub's CarPlay Simulator; iPhone 17 on iOS 27.2.1, connected and unlocked; Mac server reachable over Tailscale), reading the CarPlay screen and the phone screen through Device Hub, on branch `markdlabrecque/carplay-screen` at `bc4bb31` unless the row names another build. Only the owner changes any other row from Pending.
+
+| # | Step | Expected | Evidence | Result |
+| --- | --- | --- | --- | --- |
+| A1 | Build for a connected iPhone with the manual profiles installed. | The signed device build succeeds. | Build run by the agent; `codesign -d --entitlements` shows `com.apple.developer.carplay-voice-based-conversation` true, team `QS946Z5WWB`, `com.markdlabrecque.converse` | Pass |
+| A2 | Run on the iPhone and open CarPlay Simulator from Device Hub. | Converse appears on the CarPlay Simulator home screen. | Simulator-observed by the coding agent | Pass |
+| A3 | Open Converse with a server address saved. | CarPlay accepts the voice control template as the root. | Simulator-observed by the coding agent, at `4de29b3` with a local build that had no presented fallback | Pass; the presented path was deleted |
+| B1 | Open Converse on CarPlay, then tap Start. | Opening shows Ready with a Start button and does not start listening. Start goes Connecting, then Listening, with Mute and End. | Simulator-observed by the coding agent | Pass |
+| B2 | While Listening, look at the CarPlay screen. | Note whether CarPlay shows its own call screen, banner or call indicator on top of the voice template. | Simulator-observed by the coding agent: CarPlay shows a green call pill with the call time and a microphone dot in its status bar; no call screen or banner covers the voice template | Observed |
+| B3 | Tap Mute, Unmute and End on the CarPlay voice screen. | Muted (with an Unmute button), then Listening, then Ready with Start; the call ends. | Simulator-observed by the coding agent. The phone showed Muted on the same call after the CarPlay Mute | Pass |
+| B4 | Mute and unmute from the phone's Live Activity. | CarPlay shows Muted, then Listening. | Pending: the Live Activity is on the lock screen, which the agent did not use | Pending |
+| B5 | End from the phone. | CarPlay shows Ready with a Start button. The call indicator goes away. | Simulator-observed by the coding agent, using End on the phone's own screen; the Live Activity's End was not tried | Pass for the phone's End; Live Activity Pending |
+| B6 | Speak a short turn and let the reply play. | Listening, Waiting for reply, Playing reply, Listening are all shown. | Pending: needs someone to speak | Pending |
+| B7 | With no server address saved, open Converse on CarPlay. | Setup screen with "Converse isn't set up yet". | Simulator-observed by the coding agent, on a fresh install that never had an address, at `4de29b3` | Pass for a fresh install; clearing the address in Settings Pending |
+| B8 | Make the connection fail, then use Try again. | Error screen with "Converse could not reach your server." and Try again. | Simulator-observed by the coding agent: launched with a refused address as a launch argument (the saved address was left alone) and tapped Start. Try again was tapped, but the retry fails at once and shows the same screen, so the retry itself was not seen | Error screen Pass; Try again Pending |
+| B9 | Lock the iPhone (device only), then start from CarPlay. | Note whether the call starts and listening begins. | Pending. Observed instead: Start from CarPlay worked with the phone app in the background on the home screen | Pending |
+| B10 | With Converse last on the CarPlay screen, disconnect CarPlay and reconnect it. | Converse may reopen by itself but must not start listening with no tap. | Simulator-observed by the coding agent. At `0795825` Converse reopened by itself and started listening with no tap (a guardrail failure), so start-on-open was removed. At `bc4bb31` it reopens at Ready with no call | Pass after the fix |
+| B11 | During a conversation, press the CarPlay Simulator's steering-wheel or hardware call button. | Note whether it ends the call. | Pending | Pending |
+| B12 | Background the phone app while only CarPlay shows Converse, with no active conversation. | Note whether the session disconnects. | Pending | Pending |
+
+Fixed during these runs (all at `bc4bb31`): Mute and End crashed the app, because CarPlay calls button handlers off the main thread; CarPlay kept showing stale statuses (Connecting or Listening while the phone showed Listening or Muted), because CarPlay rate-limits `activateVoiceControlState`, so each status now gets its own one-state template; and the disconnect callback had the wrong Swift name and never ran. With an unreachable address that drops packets, Connecting lasted more than two minutes without failing; that is the phone's existing connect behaviour and is not changed here.
+
 ### Recorded automated results
 
 Historical Slice 3 record, not current CI evidence.
