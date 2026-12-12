@@ -26,7 +26,7 @@ final class AppleSpeechCaptureTests: XCTestCase {
         XCTAssertEqual(controller.state, .ready)
         XCTAssertFalse(controller.isFinalizing)
         XCTAssertFalse(controller.isConversationActive)
-        XCTAssertNotNil(controller.errorMessage)
+        XCTAssertNotNil(controller.error?.phoneText)
         XCTAssertNil(timer.action)
         XCTAssertNil(silence.action)
         XCTAssertEqual(speech.cancels, 1)

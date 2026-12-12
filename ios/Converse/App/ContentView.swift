@@ -13,7 +13,7 @@ struct ContentView: View {
     }
 
     var body: some View {
-        let feedback = Feedback(status: session.statusText, error: session.errorMessage, errorOccurrence: errorOccurrence)
+        let feedback = Feedback(status: session.statusText, error: session.error?.phoneText, errorOccurrence: errorOccurrence)
 
         ZStack {
             ConverseTheme.background.ignoresSafeArea()
@@ -50,7 +50,7 @@ struct ContentView: View {
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showingSettings) { SettingsView(session: session) }
-        .onReceive(session.$errorMessage.dropFirst()) { error in
+        .onReceive(session.$error.dropFirst()) { error in
             // A retry can publish the same error before the next render.
             if error != nil { errorOccurrence += 1 }
         }
@@ -68,7 +68,7 @@ struct ContentView: View {
     private var isNotConfigured: Bool { !session.hasServerAddress && !session.isConversationActive }
 
     private var hasConnectionError: Bool {
-        !session.isConversationActive && session.state == .disconnected && session.errorMessage != nil
+        !session.isConversationActive && session.state == .disconnected && session.error != nil
     }
 
     private var orbKind: StatusOrb.Kind {
