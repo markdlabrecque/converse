@@ -123,6 +123,7 @@ final class ResponseLifecycleTests: XCTestCase {
     private var call: FakeCall!
     private var session: SessionController!
     private var logs: [String] = []
+    private var notices: [String] = []
     private var events = AsyncTestGate()
 
     private func setup() async {
@@ -139,7 +140,7 @@ final class ResponseLifecycleTests: XCTestCase {
         session = SessionController(defaults: defaults, transport: transport, recognition: speech,
                                     timer: DeadlineTimer(), silenceTimer: DeadlineTimer(), player: player, call: call,
                                     retryTimer: DeadlineTimer(), windowTimer: DeadlineTimer(), connectTimer: DeadlineTimer(), speaker: FakeSpeaker(),
-                                    log: { [weak self] in self?.logs.append($0) })
+                                    log: { [weak self] level, message in if level == .error { self?.logs.append(message) } else { self?.notices.append(message) } })
         addTeardownBlock { [session, transport, player, speech] in
             await MainActor.run {
                 session?.disconnect()
@@ -305,7 +306,7 @@ final class ResponseLifecycleTests: XCTestCase {
         transport.push(.string(#"{"type":"agent.text","text":"old"}"#))
         transport.push(.string(#"{"type":"agent.audio","sequence":0,"data":"AAA="}"#))
         await milestone("partial response processed and next receive held") { self.transport.queue.isEmpty && self.transport.pending != nil }
-        transport.onDisconnect?()
+        transport.onDisconnect?(.closeCode(1006))
         XCTAssertEqual(session.state, .disconnected)
         XCTAssertFalse(session.isConversationActive)
         XCTAssertEqual(session.error?.phoneText, "The connection to the server failed. Connect again to start a new conversation.")
@@ -579,7 +580,7 @@ final class ResponseLifecycleTests: XCTestCase {
         await session.startConversation()
         oldStarted?()
         oldFailure?()
-        oldDisconnect?()
+        oldDisconnect?(.closeCode(1006))
         XCTAssertEqual(session.state, .recording)
         XCTAssertEqual(speech.starts, 2)
         XCTAssertNil(session.error?.phoneText)
@@ -691,7 +692,7 @@ final class ResponseLifecycleTests: XCTestCase {
 private final class ResponseTransport: ConversationTransport {
     let events: AsyncTestGate
     init(events: AsyncTestGate) { self.events = events }
-    var onDisconnect: (() -> Void)?
+    var onDisconnect: ((DisconnectReason) -> Void)?
     var pending: CheckedContinuation<URLSessionWebSocketTask.Message, Error>?
     var queue: [URLSessionWebSocketTask.Message] = []
     var sent: [String] = []

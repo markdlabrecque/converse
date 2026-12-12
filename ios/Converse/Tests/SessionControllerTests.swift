@@ -20,6 +20,8 @@ final class SessionControllerTests: XCTestCase {
     private var call: FakeCall!
     private var session: SessionController!
     private var logs: [String] = []
+    private var notices: [String] = []
+    private var clock = Date(timeIntervalSince1970: 1_000)
 
     private func makeSession() {
         defaultsName = "ConverseTests.\(UUID().uuidString)"
@@ -38,7 +40,8 @@ final class SessionControllerTests: XCTestCase {
                                     timer: timer, silenceTimer: silence, player: player, call: call,
                                     retryTimer: retry, windowTimer: window, connectTimer: connectTimer,
                                     speaker: speaker,
-                                    log: { [weak self] in self?.logs.append($0) })
+                                    log: { [weak self] level, message in if level == .error { self?.logs.append(message) } else { self?.notices.append(message) } },
+                                    now: { [weak self] in self?.clock ?? Date() })
         addTeardownBlock { [session, speech, transport, call, defaultsName] in
             await MainActor.run {
                 session?.disconnect()
@@ -204,7 +207,7 @@ final class SessionControllerTests: XCTestCase {
         makeSession()
         await connect()
         await session.startCapture()
-        transport.onDisconnect?()
+        transport.onDisconnect?(.closeCode(1006))
         XCTAssertEqual(session.state, .disconnected)
         XCTAssertEqual(session.error?.phoneText, "The connection to the server failed. Connect again to start a new conversation.")
         XCTAssertEqual(speech.cancels, 1)
@@ -215,7 +218,7 @@ final class SessionControllerTests: XCTestCase {
         makeSession()
         await connect()
         let oldClose = transport.onDisconnect
-        oldClose?()
+        oldClose?(.closeCode(1006))
         XCTAssertFalse(session.isConversationActive)
         XCTAssertEqual(session.state, .disconnected)
         await session.startConversation()
@@ -223,7 +226,7 @@ final class SessionControllerTests: XCTestCase {
         await connect()
         XCTAssertNil(session.error?.phoneText)
         XCTAssertFalse(session.isConversationActive)
-        oldClose?()
+        oldClose?(.closeCode(1006))
         XCTAssertEqual(session.state, .ready)
         XCTAssertNil(session.error?.phoneText)
         await session.startConversation()
@@ -239,12 +242,12 @@ final class SessionControllerTests: XCTestCase {
         let specific = session.error?.phoneText
         XCTAssertNotNil(specific)
         let oldClose = transport.onDisconnect
-        oldClose?()
+        oldClose?(.closeCode(1006))
         XCTAssertEqual(session.error?.phoneText, specific)
         await connect()
         let intentionalClose = transport.onDisconnect
         session.disconnect()
-        intentionalClose?()
+        intentionalClose?(.closeCode(1006))
         XCTAssertNil(session.error?.phoneText)
         XCTAssertEqual(session.state, .disconnected)
     }
@@ -292,7 +295,7 @@ final class SessionControllerTests: XCTestCase {
         let connecting = AsyncTestGate.Operation { await self.session.connect() }
         defer { connecting.cancel() }
         await fulfillment(of: [held], timeout: 2)
-        transport.onDisconnect?()
+        transport.onDisconnect?(.closeCode(1006))
         XCTAssertEqual(session.state, .disconnected)
         XCTAssertEqual(session.error?.phoneText, "Could not connect to the server.")
         transport.pendingConnect?.resume()
@@ -322,7 +325,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(speech.starts, 0)
         let oldClose = transport.onDisconnect
         session.disconnect()
-        oldClose?()
+        oldClose?(.closeCode(1006))
         XCTAssertNil(session.error?.phoneText)
         transport.pendingConnect?.resume()
         transport.pendingConnect = nil
@@ -1580,7 +1583,7 @@ final class FakeCall: ConversationCall {
 
 @MainActor
 private final class FakeTransport: ConversationTransport {
-    var onDisconnect: (() -> Void)?
+    var onDisconnect: ((DisconnectReason) -> Void)?
     var connects = 0
     var disconnects = 0
     var url: URL?
@@ -1751,7 +1754,7 @@ extension SessionControllerTests {
     }
 
     private func dropConnection() async {
-        transport.onDisconnect?()
+        transport.onDisconnect?(.closeCode(1006))
         await settle()
     }
 
@@ -1895,6 +1898,52 @@ extension SessionControllerTests {
         // Receiving works again.
         try await startReply()
         XCTAssertEqual(player.begins, 1)
+    }
+
+    func testLogsDropAttemptsAndReconnectedOutcome() async {
+        makeSession()
+        await startActive()
+        await dropConnection()
+        transport.failNextConnects = 1
+        clock.addTimeInterval(1)
+        await fireRetry()
+        clock.addTimeInterval(2)
+        await fireRetry()
+        XCTAssertEqual(notices.count, 4)
+        XCTAssertEqual(notices[0], "Connection dropped during conversation: server close code 1006")
+        XCTAssertTrue(notices[1].hasPrefix("Reconnect attempt 1 at 1.0 seconds: failed "), notices[1])
+        XCTAssertEqual(notices[2], "Reconnect attempt 2 at 3.0 seconds: connected")
+        XCTAssertEqual(notices[3], "Reconnect window ended: reconnected after 3.0 seconds")
+        XCTAssertTrue(notices.allSatisfy { !$0.contains("hello") })
+    }
+
+    func testLogsGivingUpAfterSixtySeconds() async {
+        makeSession()
+        await startActive()
+        await dropConnection()
+        transport.failNextConnects = 100
+        clock.addTimeInterval(1)
+        await fireRetry()
+        clock.addTimeInterval(59)
+        window.fire()
+        await settle()
+        XCTAssertEqual(notices.count, 3)
+        XCTAssertEqual(notices[0], "Connection dropped during conversation: server close code 1006")
+        XCTAssertTrue(notices[1].hasPrefix("Reconnect attempt 1 at 1.0 seconds: failed "), notices[1])
+        XCTAssertEqual(notices[2], "Reconnect window ended: gave up after 60.0 seconds")
+    }
+
+    func testLogsUserEndingTheWindow() async {
+        makeSession()
+        await startActive()
+        await dropConnection()
+        clock.addTimeInterval(7)
+        session.endConversation()
+        await settle()
+        XCTAssertEqual(notices, [
+            "Connection dropped during conversation: server close code 1006",
+            "Reconnect window ended by the user after 7.0 seconds"
+        ])
     }
 
     func testInterruptedTurnIsNotResentAfterReconnecting() async throws {

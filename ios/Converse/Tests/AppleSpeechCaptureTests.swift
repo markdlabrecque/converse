@@ -219,7 +219,7 @@ private final class CallbackSpeech: SpeechCapture {
 
 @MainActor
 private final class SpeechTestTransport: ConversationTransport {
-    var onDisconnect: (() -> Void)?
+    var onDisconnect: ((DisconnectReason) -> Void)?
     var sent: [String] = []
     func connect(to url: URL) async throws {}
     func receive() async throws -> URLSessionWebSocketTask.Message {
