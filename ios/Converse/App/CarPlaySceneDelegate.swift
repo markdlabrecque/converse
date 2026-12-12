@@ -22,7 +22,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var observation: AnyCancellable?
     private var shown: CarPlayScreen?
     private var voiceTemplate: CPVoiceControlTemplate?
-    /// Whether CarPlay accepted the voice control template as the root .
+    /// Whether CarPlay accepted the voice control template as the root.
     private var voiceIsRoot = true
 
     private var session: SessionController { ConverseApp.session }
