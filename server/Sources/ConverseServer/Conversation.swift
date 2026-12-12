@@ -124,6 +124,18 @@ final class Conversation: @unchecked Sendable {
         return result
     }
 
+    private let openedAt = Date()
+    private var turnsCompleted = 0
+    private var failureType: String?
+    private var closeLogged = false
+
+    static func timestamp(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
+    }
+
     private var agentTurn: Task<Void, Never>?
     private var synthesis: Task<Void, Never>?
     private var deadline: Scheduled<Void>?
@@ -150,7 +162,26 @@ final class Conversation: @unchecked Sendable {
         socket.onBinary { [weak self] _, _ in self?.close() }
         // Retain the conversation until the channel closes, not through the
         // socket's permanent message callbacks.
-        socket.onClose.whenComplete { _ in self.disconnected() }
+        socket.onClose.whenComplete { _ in
+            self.disconnected()
+            self.logClosed()
+        }
+        logger.info("Connection opened", metadata: ["at": "\(Self.timestamp(openedAt))"])
+    }
+
+    /// Logs the close once, however it happened. Metadata carries no message text or audio.
+    private func logClosed() {
+        guard !closeLogged else { return }
+        closeLogged = true
+        let now = Date()
+        var metadata: Logger.Metadata = [
+            "at": "\(Self.timestamp(now))",
+            "code": "\(socket.closeCode.map { "\($0)" } ?? "none")",
+            "durationSeconds": "\(String(format: "%.1f", now.timeIntervalSince(openedAt)))",
+            "turns": "\(turnsCompleted)",
+        ]
+        if let failureType { metadata["error"] = "\(failureType)" }
+        logger.info("Connection closed", metadata: metadata)
     }
 
     func receive(_ frame: String) {
@@ -192,7 +223,7 @@ final class Conversation: @unchecked Sendable {
             }
         } catch {
             logger.error("Agent reply cannot be sent", metadata: ["replyBytes": "\(reply.utf8.count)", "error": "\(type(of: error))"])
-            fail()
+            fail(error)
         }
     }
 
@@ -202,11 +233,12 @@ final class Conversation: @unchecked Sendable {
         if error is CancellationError { return close() }
         // Error descriptions carry status codes and types only, never message text.
         logger.error("Agent request failed", metadata: ["reason": "\(error)"])
-        fail()
+        fail(error)
     }
 
     // Tell the client the server failed (close code 1011), not that it broke a rule.
-    private func fail() {
+    private func fail(_ error: Error) {
+        failureType = "\(type(of: error))"
         disconnected()
         socket.close(code: .unexpectedServerError, promise: nil)
     }
@@ -242,7 +274,7 @@ final class Conversation: @unchecked Sendable {
                 self.socket.eventLoop.execute {
                     // Already closed by a disconnect, timeout or overlapping turn: nothing to add.
                     guard self.state == .active else { return }
-                    if cancelled || writeFailed { self.close() } else { self.fail() }
+                    if cancelled || writeFailed { self.close() } else { self.fail(error) }
                 }
             }
         }
@@ -271,6 +303,7 @@ final class Conversation: @unchecked Sendable {
         deadline?.cancel()
         deadline = nil
         synthesis = nil
+        turnsCompleted += 1
         state = .idle
     }
 
