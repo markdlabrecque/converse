@@ -1,9 +1,32 @@
 import Combine
 import Foundation
 
+/// Why a connection ended. The description is safe to log: codes and names only.
+public enum DisconnectReason: Equatable, Sendable, CustomStringConvertible {
+    case closeCode(Int)
+    case networkError(domain: String, code: Int)
+    case heartbeatTimeout
+    case receiveBufferFull
+
+    public var description: String {
+        switch self {
+        case .closeCode(let code): return "server close code \(code)"
+        case .networkError(let domain, let code): return "network error \(domain) code \(code)"
+        case .heartbeatTimeout: return "heartbeat timeout"
+        case .receiveBufferFull: return "receive buffer full"
+        }
+    }
+}
+
+public enum LogLevel: Equatable, Sendable {
+    /// Persisted by iOS.
+    case notice
+    case error
+}
+
 @MainActor
 public protocol ConversationTransport: AnyObject {
-    var onDisconnect: (() -> Void)? { get set }
+    var onDisconnect: ((DisconnectReason) -> Void)? { get set }
     func connect(to url: URL) async throws
     func receive() async throws -> URLSessionWebSocketTask.Message
     func send(text: String) async throws
@@ -158,7 +181,10 @@ public final class SessionController: ObservableObject {
     private let windowTimer: CaptureTimer
     private let connectTimer: CaptureTimer
     private let speaker: PhraseSpeaker
-    private let log: (String) -> Void
+    private let logLine: (LogLevel, String) -> Void
+    private let now: () -> Date
+    /// When the current reconnect window began, and the numbered attempt in flight.
+    private var droppedAt: Date?
     private var connectionID = UUID()
     /// The URL of the current connection, reused when it drops.
     private var connectedURL: URL?
@@ -188,7 +214,8 @@ public final class SessionController: ObservableObject {
                 player: ConversationPlayer, call: ConversationCall,
                 retryTimer: CaptureTimer, windowTimer: CaptureTimer, connectTimer: CaptureTimer,
                 speaker: PhraseSpeaker,
-                log: @escaping (String) -> Void = { _ in }) {
+                log: @escaping (LogLevel, String) -> Void = { _, _ in },
+                now: @escaping () -> Date = Date.init) {
         self.defaults = defaults
         self.transport = transport
         self.recognition = recognition
@@ -200,7 +227,8 @@ public final class SessionController: ObservableObject {
         self.windowTimer = windowTimer
         self.connectTimer = connectTimer
         self.speaker = speaker
-        self.log = log
+        self.logLine = log
+        self.now = now
         serverURL = defaults.string(forKey: Self.urlDefaultsKey) ?? Self.exampleURL
         call.onEnded = { [weak self] id, inBackground in
             guard let self, self.callID == id else { return }
@@ -274,11 +302,11 @@ public final class SessionController: ObservableObject {
     }
 
     private func installDisconnectHandler(connection id: UUID) {
-        transport.onDisconnect = { [weak self] in
+        transport.onDisconnect = { [weak self] reason in
             guard let self, self.connectionID == id else { return }
             // An attempt's own failure is handled by its connect call.
             guard self.state != .reconnecting else { return }
-            self.connectionDropped {
+            self.connectionDropped(reason: reason.description) {
                 if self.error == nil {
                     self.error = self.state == .connecting
                         ? .couldNotConnect
@@ -289,12 +317,23 @@ public final class SessionController: ObservableObject {
         }
     }
 
+    private func log(_ message: String) { logLine(.error, message) }
+    private func notice(_ message: String) { logLine(.notice, message) }
+
+    private func secondsSinceDrop() -> String {
+        guard let droppedAt else { return "0.0" }
+        return String(format: "%.1f", max(0, now().timeIntervalSince(droppedAt)))
+    }
+
     public func disconnect() {
         disconnect(failed: false)
     }
 
     /// `failed` reports the call as failed: the connection or audio broke, not the user.
     private func disconnect(failed: Bool) {
+        if reconnectWindowID != nil {
+            notice("Reconnect window ended by the user after \(secondsSinceDrop()) seconds")
+        }
         endCall(failed: failed)
         retryTimer.cancel()
         windowTimer.cancel()
@@ -657,7 +696,8 @@ public final class SessionController: ObservableObject {
             try await transport.send(text: String(decoding: data, as: UTF8.self))
         } catch {
             guard connectionID == connection, reply?.id == pendingReply.id else { return }
-            connectionDropped {
+            let failure = error as NSError
+            connectionDropped(reason: "send failed: \(failure.domain) code \(failure.code)") {
                 self.log("WebSocket send failed")
                 self.error = .sendFailed
                 self.disconnect(failed: true)
@@ -727,7 +767,12 @@ public final class SessionController: ObservableObject {
                     self.disconnect(failed: true)
                 }
                 // A protocol violation is the server's fault, not the network's.
-                if error is ResponseError { fallback() } else { self.connectionDropped(fallback) }
+                if error is ResponseError {
+                    fallback()
+                } else {
+                    let failure = error as NSError
+                    self.connectionDropped(reason: "receive failed: \(failure.domain) code \(failure.code)", fallback)
+                }
             }
         }
     }
@@ -735,8 +780,9 @@ public final class SessionController: ObservableObject {
     // MARK: Reconnecting
 
     /// A drop during an active conversation is retried; anything else takes `fallback`.
-    private func connectionDropped(_ fallback: () -> Void) {
+    private func connectionDropped(reason: String, _ fallback: () -> Void) {
         if isConversationActive, callID != nil, state != .connecting, state != .reconnecting {
+            notice("Connection dropped during conversation: \(reason)")
             beginReconnecting()
         } else if state != .reconnecting {
             fallback()
@@ -747,6 +793,7 @@ public final class SessionController: ObservableObject {
         guard let id = callID else { return }
         let window = UUID()
         reconnectWindowID = window
+        droppedAt = now()
         connectionID = UUID()
         transport.onDisconnect = nil
         receiver?.cancel()
@@ -793,6 +840,8 @@ public final class SessionController: ObservableObject {
                 if state == .disconnected { transport.disconnect() }
                 return
             }
+            notice("Reconnect attempt \(n + 1) at \(secondsSinceDrop()) seconds: connected")
+            notice("Reconnect window ended: reconnected after \(secondsSinceDrop()) seconds")
             reconnectWindowID = nil
             windowTimer.cancel()
             retryTimer.cancel()
@@ -803,6 +852,8 @@ public final class SessionController: ObservableObject {
             await resumeListeningIfActive()
         } catch {
             guard reconnectWindowID == window, connectionID == id else { return }
+            let failure = error as NSError
+            notice("Reconnect attempt \(n + 1) at \(secondsSinceDrop()) seconds: failed \(failure.domain) code \(failure.code)")
             log("WebSocket reconnect failed")
             scheduleAttempt(n + 1, window: window)
         }
@@ -810,6 +861,7 @@ public final class SessionController: ObservableObject {
 
     private func windowExpired(_ window: UUID) {
         guard reconnectWindowID == window, state == .reconnecting else { return }
+        notice("Reconnect window ended: gave up after \(secondsSinceDrop()) seconds")
         reconnectWindowID = nil
         connectionID = UUID()
         transport.onDisconnect = nil

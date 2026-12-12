@@ -3,7 +3,7 @@ import Foundation
 
 @MainActor
 final class WebSocketTransport: NSObject, ConversationTransport, URLSessionWebSocketDelegate {
-    var onDisconnect: (() -> Void)?
+    var onDisconnect: ((DisconnectReason) -> Void)?
     private var session: URLSession?
     private var socket: URLSessionWebSocketTask?
     private var opening: CheckedContinuation<Void, Error>?
@@ -99,7 +99,7 @@ final class WebSocketTransport: NSObject, ConversationTransport, URLSessionWebSo
                         // the contract's 8 MiB PCM limit. No transcripts persist.
                         guard self.incoming.count < 1024,
                               self.incomingBytes + size <= 16 * 1024 * 1024 else {
-                            self.closed(socket)
+                            self.closed(socket, reason: .receiveBufferFull)
                             return
                         }
                         self.incoming.append(message)
@@ -108,7 +108,7 @@ final class WebSocketTransport: NSObject, ConversationTransport, URLSessionWebSo
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.closed(socket)
+                self?.closed(socket, reason: Self.reason(for: error))
             }
         }
     }
@@ -127,12 +127,13 @@ final class WebSocketTransport: NSObject, ConversationTransport, URLSessionWebSo
 
     nonisolated func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
                                 didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
-        Task { @MainActor in self.closed(webSocketTask) }
+        Task { @MainActor in self.closed(webSocketTask, reason: .closeCode(closeCode.rawValue)) }
     }
 
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask,
                                 didCompleteWithError error: Error?) {
-        Task { @MainActor in self.closed(task) }
+        let reason = Self.reason(for: error)
+        Task { @MainActor in self.closed(task, reason: reason) }
     }
 
     // Detect a peer that stops responding even if TCP never reports a close.
@@ -146,15 +147,15 @@ final class WebSocketTransport: NSObject, ConversationTransport, URLSessionWebSo
             self?.heartbeatDeadline = Task { @MainActor [weak self] in
                 do { try await Task.sleep(nanoseconds: timeout) }
                 catch { return }
-                self?.closed(socket)
+                self?.closed(socket, reason: .heartbeatTimeout)
             }
             // URLSession need not invoke this handler when the socket is
             // cancelled. Do not suspend a continuation waiting for it.
             socket.sendPing { [weak self] error in
                 Task { @MainActor in
                     guard let self, self.socket === socket else { return }
-                    if error != nil {
-                        self.closed(socket)
+                    if let error {
+                        self.closed(socket, reason: Self.reason(for: error))
                     } else {
                         self.heartbeatDeadline?.cancel()
                         self.heartbeatDeadline = nil
@@ -165,9 +166,14 @@ final class WebSocketTransport: NSObject, ConversationTransport, URLSessionWebSo
         }
     }
 
-    private func closed(_ task: URLSessionTask) {
+    nonisolated static func reason(for error: Error?) -> DisconnectReason {
+        guard let error = error as NSError? else { return .networkError(domain: "none", code: 0) }
+        return .networkError(domain: error.domain, code: error.code)
+    }
+
+    private func closed(_ task: URLSessionTask, reason: DisconnectReason) {
         guard socket === task else { return }
         disconnect()
-        onDisconnect?()
+        onDisconnect?(reason)
     }
 }

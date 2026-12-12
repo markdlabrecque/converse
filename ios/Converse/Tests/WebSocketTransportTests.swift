@@ -28,7 +28,7 @@ final class WebSocketTransportTests: XCTestCase {
         XCTAssertEqual(controller.state, .recording)
         let disconnected = expectation(description: "Remote close stops capture without receive")
         let productionCallback = try XCTUnwrap(transport.onDisconnect)
-        transport.onDisconnect = { productionCallback(); disconnected.fulfill() }
+        transport.onDisconnect = { reason in productionCallback(reason); disconnected.fulfill() }
         await fulfillment(of: [disconnected], timeout: 3)
         XCTAssertEqual(controller.state, .disconnected)
         XCTAssertEqual(controller.error?.phoneText, "The connection to the server failed. Connect again to start a new conversation.")
@@ -72,9 +72,23 @@ final class WebSocketTransportTests: XCTestCase {
         let transport = WebSocketTransport()
         defer { transport.disconnect() }
         let disconnected = expectation(description: "Unread frame queue is bounded")
-        transport.onDisconnect = { disconnected.fulfill() }
+        transport.onDisconnect = { _ in disconnected.fulfill() }
         try await transport.connect(to: url)
         await fulfillment(of: [disconnected], timeout: 3)
+    }
+
+    func testBufferOverflowReportsReceiveBufferFull() async throws {
+        let server = LocalWebSocketServer(mode: .flood)
+        let url = try await server.start()
+        defer { server.stop() }
+        let transport = WebSocketTransport()
+        defer { transport.disconnect() }
+        var reported: DisconnectReason?
+        let disconnected = expectation(description: "Overflow reports its reason")
+        transport.onDisconnect = { reported = $0; disconnected.fulfill() }
+        try await transport.connect(to: url)
+        await fulfillment(of: [disconnected], timeout: 3)
+        XCTAssertEqual(reported, .receiveBufferFull)
     }
 
     func testUnreadByteCapDisconnectsBelowFrameCountCap() async throws {
@@ -84,7 +98,7 @@ final class WebSocketTransportTests: XCTestCase {
         let transport = WebSocketTransport()
         defer { transport.disconnect() }
         let disconnected = expectation(description: "Unread byte cap is bounded independently of frame count")
-        transport.onDisconnect = { disconnected.fulfill() }
+        transport.onDisconnect = { _ in disconnected.fulfill() }
         try await transport.connect(to: url)
         // 513 valid-size frames exceed 16 MiB, but not the 1024-frame cap.
         // Holding the consumer models slow playback without a wall-clock sleep.
@@ -135,7 +149,7 @@ final class WebSocketTransportTests: XCTestCase {
         let transport = WebSocketTransport(heartbeatInterval: 20_000_000, heartbeatTimeout: 80_000_000)
         defer { transport.disconnect() }
         let disconnected = expectation(description: "Unresponsive peer is disconnected")
-        transport.onDisconnect = { disconnected.fulfill() }
+        transport.onDisconnect = { _ in disconnected.fulfill() }
         try await transport.connect(to: url)
         await fulfillment(of: [disconnected], timeout: 3)
     }
@@ -150,7 +164,7 @@ final class WebSocketTransportTests: XCTestCase {
         defer { transport.disconnect() }
         let noDisconnect = expectation(description: "Cancelled and stale heartbeat callbacks are ignored")
         noDisconnect.isInverted = true
-        transport.onDisconnect = { noDisconnect.fulfill() }
+        transport.onDisconnect = { _ in noDisconnect.fulfill() }
         try await transport.connect(to: oldURL)
         // Wait until the old connection has a ping in flight, then replace it.
         try await Task.sleep(nanoseconds: 1_200_000_000)
@@ -166,7 +180,7 @@ final class WebSocketTransportTests: XCTestCase {
         let transport = WebSocketTransport(heartbeatInterval: 20_000_000, heartbeatTimeout: 150_000_000)
         let noDisconnect = expectation(description: "Local disconnect does not notify again")
         noDisconnect.isInverted = true
-        transport.onDisconnect = { noDisconnect.fulfill() }
+        transport.onDisconnect = { _ in noDisconnect.fulfill() }
         try await transport.connect(to: url)
         try await Task.sleep(nanoseconds: 80_000_000)
         transport.disconnect()
