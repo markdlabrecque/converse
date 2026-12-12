@@ -14,6 +14,7 @@ final class SessionControllerTests: XCTestCase {
     private var silence: FakeTimer!
     private var retry: FakeTimer!
     private var window: FakeTimer!
+    private var connectTimer: FakeTimer!
     private var speaker: FakeSpeaker!
     private var player: FakePlayer!
     private var call: FakeCall!
@@ -29,12 +30,14 @@ final class SessionControllerTests: XCTestCase {
         silence = FakeTimer()
         retry = FakeTimer()
         window = FakeTimer()
+        connectTimer = FakeTimer()
         speaker = FakeSpeaker()
         player = FakePlayer()
         call = FakeCall()
         session = SessionController(defaults: defaults, transport: transport, recognition: speech,
                                     timer: timer, silenceTimer: silence, player: player, call: call,
-                                    retryTimer: retry, windowTimer: window, speaker: speaker,
+                                    retryTimer: retry, windowTimer: window, connectTimer: connectTimer,
+                                    speaker: speaker,
                                     log: { [weak self] in self?.logs.append($0) })
         addTeardownBlock { [session, speech, transport, call, defaultsName] in
             await MainActor.run {
@@ -67,7 +70,8 @@ final class SessionControllerTests: XCTestCase {
                                          recognition: FakeSpeech(), timer: FakeTimer(),
                                          silenceTimer: FakeTimer(), player: FakePlayer(),
                                          call: FakeCall(), retryTimer: FakeTimer(),
-                                         windowTimer: FakeTimer(), speaker: FakeSpeaker())
+                                         windowTimer: FakeTimer(), connectTimer: FakeTimer(),
+                                         speaker: FakeSpeaker())
         XCTAssertEqual(reloaded.serverURL, session.serverURL)
         XCTAssertEqual(defaults.persistentDomain(forName: defaultsName) as? [String: String],
                        [SessionController.urlDefaultsKey: session.serverURL])
@@ -2043,5 +2047,108 @@ extension SessionControllerTests {
         XCTAssertEqual(speech.starts, 1)
         XCTAssertEqual(session.statusText, "Muted")
         XCTAssertEqual(call.reconnecting.last?.value, false)
+    }
+}
+
+// MARK: Connect timeout
+
+extension SessionControllerTests {
+    private func holdFirstConnect() -> XCTestExpectation {
+        session.serverURL = "ws://localhost:8080/conversation"
+        transport.holdConnect = true
+        let held = expectation(description: "connect held")
+        transport.onConnectHeld = { held.fulfill() }
+        return held
+    }
+
+    private func assertTimedOut() {
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(session.error, .couldNotConnect)
+        XCTAssertEqual(transport.disconnects, 1)
+        XCTAssertTrue(call.starts.isEmpty)
+        XCTAssertEqual(transport.connects, 1)
+    }
+
+    func testConnectTimeoutConstant() {
+        XCTAssertEqual(SessionController.connectTimeoutSeconds, 15)
+    }
+
+    func testStartTimesOutWhenConnectNeverAnswers() async throws {
+        makeSession()
+        let held = holdFirstConnect()
+        let start = try await acceptedStart()
+        await fulfillment(of: [held], timeout: 2)
+        XCTAssertEqual(connectTimer.seconds, 15)
+        connectTimer.fire()
+        try await waitUntil("timed out") { self.session.state == .disconnected }
+        assertTimedOut()
+        transport.pendingConnect?.resume()
+        transport.pendingConnect = nil
+        await start.value
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(session.error, .couldNotConnect)
+    }
+
+    func testConnectTimesOutWhenConnectNeverAnswers() async throws {
+        makeSession()
+        let held = holdFirstConnect()
+        let connecting = AsyncTestGate.Operation { await self.session.connect() }
+        defer { connecting.cancel() }
+        await fulfillment(of: [held], timeout: 2)
+        XCTAssertEqual(connectTimer.seconds, 15)
+        connectTimer.fire()
+        try await waitUntil("timed out") { self.session.state == .disconnected }
+        assertTimedOut()
+        transport.pendingConnect?.resume()
+        transport.pendingConnect = nil
+        try await connecting.join(named: "timed out connect returned")
+        XCTAssertEqual(session.state, .disconnected)
+    }
+
+    func testSuccessfulConnectCancelsTimeoutAndStaleActionDoesNothing() async throws {
+        makeSession()
+        let held = holdFirstConnect()
+        let connecting = AsyncTestGate.Operation { await self.session.connect() }
+        defer { connecting.cancel() }
+        await fulfillment(of: [held], timeout: 2)
+        let stale = try XCTUnwrap(connectTimer.action)
+        transport.pendingConnect?.resume()
+        transport.pendingConnect = nil
+        try await connecting.join(named: "connect returned")
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertNil(connectTimer.action)
+        stale()
+        for _ in 0..<40 { await Task.yield() }
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertNil(session.error)
+        XCTAssertEqual(transport.disconnects, 0)
+    }
+
+    func testFailedConnectCancelsTimeoutAndStaleActionDoesNothing() async throws {
+        makeSession()
+        session.serverURL = "ws://localhost:8080/conversation"
+        transport.holdConnect = true
+        let held = expectation(description: "connect held")
+        transport.onConnectHeld = { held.fulfill() }
+        let connecting = AsyncTestGate.Operation { await self.session.connect() }
+        defer { connecting.cancel() }
+        await fulfillment(of: [held], timeout: 2)
+        let stale = try XCTUnwrap(connectTimer.action)
+        transport.holdConnect = false
+        transport.pendingConnect?.resume()
+        transport.pendingConnect = nil
+        try await connecting.join(named: "connect returned")
+        // A throwing connect is exercised directly below.
+        session.disconnect()
+        transport.connectError = TestError.failed
+        await session.connect()
+        XCTAssertEqual(session.error, .couldNotConnect)
+        XCTAssertNil(connectTimer.action)
+        let disconnects = transport.disconnects
+        stale()
+        for _ in 0..<40 { await Task.yield() }
+        XCTAssertEqual(session.error, .couldNotConnect)
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertEqual(transport.disconnects, disconnects)
     }
 }

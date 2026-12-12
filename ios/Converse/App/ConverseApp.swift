@@ -12,7 +12,7 @@ struct ConverseApp: App {
         let session = SessionController(
             transport: WebSocketTransport(), recognition: AppleSpeechCapture(waitForActivation: waitForCapture),
             timer: DeadlineTimer(), silenceTimer: DeadlineTimer(), player: PCMPlayer(), call: call,
-            retryTimer: DeadlineTimer(), windowTimer: DeadlineTimer(), speaker: SystemPhraseSpeaker(),
+            retryTimer: DeadlineTimer(), windowTimer: DeadlineTimer(), connectTimer: DeadlineTimer(), speaker: SystemPhraseSpeaker(),
             log: { message in Logger(subsystem: "com.markdlabrecque.converse", category: "session").error("\(message, privacy: .public)") }
         )
         // Inactivity alone can mean a permission sheet is open. During a call the

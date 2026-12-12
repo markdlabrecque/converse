@@ -105,6 +105,8 @@ public final class SessionController: ObservableObject {
     public static let captureLimitSeconds: TimeInterval = 300
     /// How long a dropped conversation connection is retried before the conversation ends.
     public static let reconnectWindowSeconds: TimeInterval = 60
+    /// How long a first connection may take before Converse gives up.
+    public static let connectTimeoutSeconds: TimeInterval = 15
     /// Seconds before each reconnect attempt; the last one repeats.
     public static let reconnectDelays: [TimeInterval] = [1, 2, 4, 8]
     /// The longest the "Connection lost" phrase may delay ending the call.
@@ -154,6 +156,7 @@ public final class SessionController: ObservableObject {
     private let call: ConversationCall
     private let retryTimer: CaptureTimer
     private let windowTimer: CaptureTimer
+    private let connectTimer: CaptureTimer
     private let speaker: PhraseSpeaker
     private let log: (String) -> Void
     private var connectionID = UUID()
@@ -183,7 +186,8 @@ public final class SessionController: ObservableObject {
     public init(defaults: UserDefaults = .standard, transport: ConversationTransport,
                 recognition: SpeechCapture, timer: CaptureTimer, silenceTimer: CaptureTimer,
                 player: ConversationPlayer, call: ConversationCall,
-                retryTimer: CaptureTimer, windowTimer: CaptureTimer, speaker: PhraseSpeaker,
+                retryTimer: CaptureTimer, windowTimer: CaptureTimer, connectTimer: CaptureTimer,
+                speaker: PhraseSpeaker,
                 log: @escaping (String) -> Void = { _ in }) {
         self.defaults = defaults
         self.transport = transport
@@ -194,6 +198,7 @@ public final class SessionController: ObservableObject {
         self.call = call
         self.retryTimer = retryTimer
         self.windowTimer = windowTimer
+        self.connectTimer = connectTimer
         self.speaker = speaker
         self.log = log
         serverURL = defaults.string(forKey: Self.urlDefaultsKey) ?? Self.exampleURL
@@ -243,17 +248,29 @@ public final class SessionController: ObservableObject {
         installDisconnectHandler(connection: id)
         connectedURL = url
         state = .connecting
+        connectTimer.schedule(after: Self.connectTimeoutSeconds) { [weak self] in
+            Task { @MainActor in self?.connectTimedOut(id) }
+        }
         do {
             try await transport.connect(to: url)
             guard connectionID == id else { return }
+            connectTimer.cancel()
             state = .ready
             startReceiving(connection: id)
         } catch {
             guard connectionID == id else { return }
+            connectTimer.cancel()
             log("WebSocket connection failed")
             self.error = .couldNotConnect
             disconnect(failed: true)
         }
+    }
+
+    private func connectTimedOut(_ id: UUID) {
+        guard connectionID == id, state == .connecting else { return }
+        log("WebSocket connection timed out")
+        error = .couldNotConnect
+        disconnect(failed: true)
     }
 
     private func installDisconnectHandler(connection id: UUID) {
@@ -281,6 +298,7 @@ public final class SessionController: ObservableObject {
         endCall(failed: failed)
         retryTimer.cancel()
         windowTimer.cancel()
+        connectTimer.cancel()
         speaker.stop()
         reconnectWindowID = nil
         connectionLostID = nil
