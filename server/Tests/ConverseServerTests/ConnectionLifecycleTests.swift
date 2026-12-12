@@ -8,6 +8,7 @@ import XCTest
 import FoundationNetworking
 #endif
 import Vapor
+import Logging
 import NIOCore
 import NIOEmbedded
 import NIOWebSocket
@@ -34,6 +35,59 @@ final class ConnectionLifecycleTests: XCTestCase {
             channel.embeddedEventLoop.run()
             XCTAssertNil(weakConversation.value, "Closed connections must release the conversation")
             _ = try channel.finish(acceptAlreadyClosed: true)
+        }
+    }
+
+    func testConnectionOpenAndCloseAreLoggedWithoutMessageText() async throws {
+        let capture = LogCapture()
+        let app = try await Application.make(.testing)
+        app.get("conversation") { _ -> Response in
+            let response = Response(status: .switchingProtocols)
+            response.upgrader = ConversationUpgrader { socket in
+                _ = Conversation(socket: socket, timeout: .seconds(10), agent: EchoTestAgent(),
+                    logger: Logger(label: "test", factory: { _ in capture }),
+                    synthesize: SpeechAudio.stream(wrapping: { _ in Data([0, 0]) }))
+            }
+            return response
+        }
+        do {
+            try await app.server.start(address: .hostname("127.0.0.1", port: 0))
+            let port = try XCTUnwrap(app.http.server.shared.localAddress?.port)
+            let socket = try await TestWebSocket.connect(to: URL(string: "ws://127.0.0.1:\(port)/conversation")!)
+            defer { socket.cancel(with: .goingAway, reason: nil) }
+            try await socket.send(.string("{\"type\":\"user.text\",\"text\":\"zebra-secret-phrase\"}"))
+            for _ in 0..<10 {
+                if case .string(let frame) = try await socket.receive(), frame.contains("agent.done") { break }
+            }
+            socket.cancel(with: .goingAway, reason: nil)
+            for _ in 0..<100 where capture.entries.filter({ $0.message == "Connection closed" }).isEmpty {
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        } catch {
+            await app.server.shutdown()
+            try? await app.asyncShutdown()
+            throw error
+        }
+        await app.server.shutdown()
+        try await app.asyncShutdown()
+
+        let entries = capture.entries
+        let opened = entries.filter { $0.message == "Connection opened" }
+        let closed = entries.filter { $0.message == "Connection closed" }
+        XCTAssertEqual(opened.count, 1)
+        XCTAssertEqual(closed.count, 1)
+        let iso = try Regex(#"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$"#)
+        XCTAssertNotNil(try opened.first?.metadata["at"].flatMap { try iso.wholeMatch(in: $0) })
+        let close = try XCTUnwrap(closed.first)
+        XCTAssertNotNil(try close.metadata["at"].flatMap { try iso.wholeMatch(in: $0) })
+        XCTAssertEqual(close.metadata["turns"], "1")
+        XCTAssertNotNil(close.metadata["code"])
+        XCTAssertNotNil(Double(close.metadata["durationSeconds"] ?? ""))
+        XCTAssertNil(close.metadata["error"])
+        for entry in entries {
+            XCTAssertFalse(entry.message.contains("zebra-secret-phrase"))
+            XCTAssertFalse(entry.metadata.values.contains { $0.contains("zebra-secret-phrase") })
         }
     }
 
@@ -217,6 +271,24 @@ final class ConnectionLifecycleTests: XCTestCase {
             try? await app.asyncShutdown()
             throw error
         }
+    }
+}
+
+private final class LogCapture: LogHandler, @unchecked Sendable {
+    struct Entry { let message: String; let metadata: [String: String] }
+    private let lock = NSLock()
+    private var stored: [Entry] = []
+    var logLevel: Logger.Level = .trace
+    var metadata: Logger.Metadata = [:]
+    subscript(metadataKey key: String) -> Logger.Metadata.Value? {
+        get { metadata[key] }
+        set { metadata[key] = newValue }
+    }
+    var entries: [Entry] { lock.lock(); defer { lock.unlock() }; return stored }
+
+    func log(level: Logger.Level, message: Logger.Message, metadata: Logger.Metadata?, source: String, file: String, function: String, line: UInt) {
+        let merged = (metadata ?? [:]).mapValues { "\($0)" }
+        lock.lock(); stored.append(Entry(message: "\(message)", metadata: merged)); lock.unlock()
     }
 }
 

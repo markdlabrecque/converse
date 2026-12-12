@@ -633,3 +633,37 @@ These are test-only injected fixtures, not a runnable server mode for a physical
 ## Reporting
 
 Link the dated evidence and consolidated results from the PR or ticket. Slice acceptance is complete only when every required automated and physical row is `Pass`. A `Fail` or an unrun row must stay visible; do not edit expected results to match observed behavior. Administrative issue closure, including the owner's closure of #30 with work deferred, does not satisfy those acceptance criteria.
+
+## Reading logs after a field session
+
+The server logs one `Connection opened` and one `Connection closed` line per conversation connection. Each carries an ISO 8601 UTC timestamp (`at`). The close line also carries the close code (`code`, or `none`), the error type when the server failed the connection (`error`), the duration in seconds (`durationSeconds`) and the number of turns completed (`turns`). No line carries message text, reply text or audio.
+
+### Server (Omarchy)
+
+The `converse-server` container must be started with `--log-driver journald`, or its lines vanish with the container when `--rm` removes it:
+
+```sh
+docker run --rm --log-driver journald --name converse-server ...
+```
+
+Read the lines afterwards on Omarchy with:
+
+```sh
+journalctl CONTAINER_NAME=converse-server --since today
+```
+
+### Phone (iPhone)
+
+The app logs each connection drop during a conversation, each reconnect attempt and how the reconnect window ended. These lines are logged at the notice level, which iOS persists, under subsystem `com.markdlabrecque.converse`, category `session`. A drop line carries the reason (the server's close code, the network error's domain and code, heartbeat timeout, or receive buffer full). An attempt line carries its number, the seconds since the drop and its result. The window line says whether it ended reconnected, gave up after 60 seconds, or ended by the user, with the seconds since the drop. No line carries transcript or reply text.
+
+With the iPhone connected to the MacBook, collect its logs:
+
+```sh
+sudo log collect --device --last 1d --output converse.logarchive
+```
+
+Then filter them by subsystem:
+
+```sh
+log show converse.logarchive --info --predicate 'subsystem == "com.markdlabrecque.converse"'
+```
