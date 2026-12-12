@@ -9,7 +9,7 @@ final class SessionErrorTests: XCTestCase {
 
     private var allCases: [SessionError] {
         [.invalidURL, .couldNotConnect, .connectionLost, .receiveFailed, .startInterrupted,
-         .callRefused, .tooLong, .sendFailed, .playbackFailed]
+         .callRefused, .tooLong, .sendFailed, .playbackFailed, .historyFull]
             + Self.captureErrors.map { SessionError.capture($0) }
     }
 
