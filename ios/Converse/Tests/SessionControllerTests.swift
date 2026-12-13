@@ -2183,13 +2183,15 @@ private final class FakePlayer: ConversationPlayer {
     }
 }
 
-/// Records phrases and holds their completions until the test finishes them.
+/// Records the listening tones the controller plays.
 @MainActor
 final class FakeTones: TonePlayer {
     private(set) var plays: [ListeningTone] = []
     func play(_ tone: ListeningTone) { plays.append(tone) }
 }
 
+/// Records phrases and holds their completions until the test finishes them.
+@MainActor
 final class FakeSpeaker: PhraseSpeaker {
     private(set) var phrases: [FixedPhrase] = []
     private(set) var stops = 0
