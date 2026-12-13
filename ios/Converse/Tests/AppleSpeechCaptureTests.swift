@@ -4,6 +4,34 @@ import XCTest
 
 @MainActor
 final class AppleSpeechCaptureTests: XCTestCase {
+    private func floatBuffer(_ value: Float, frames: AVAudioFrameCount = 1024) -> AVAudioPCMBuffer {
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+        buffer.frameLength = frames
+        for i in 0..<Int(frames) { buffer.floatChannelData![0][i] = value }
+        return buffer
+    }
+
+    private func int16Buffer(_ value: Int16, frames: AVAudioFrameCount = 1024) -> AVAudioPCMBuffer {
+        let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: false)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+        buffer.frameLength = frames
+        for i in 0..<Int(frames) { buffer.int16ChannelData![0][i] = value }
+        return buffer
+    }
+
+    func testVoiceActivityLevelCheckUsesMinusFortyDBFS() {
+        XCTAssertEqual(AppleSpeechCapture.voiceActivityThresholdDBFS, -40)
+        XCTAssertFalse(AppleSpeechCapture.isVoiceActivity(floatBuffer(0.001)))
+        XCTAssertFalse(AppleSpeechCapture.isVoiceActivity(floatBuffer(0.0099)))
+        XCTAssertTrue(AppleSpeechCapture.isVoiceActivity(floatBuffer(0.0101)))
+        XCTAssertTrue(AppleSpeechCapture.isVoiceActivity(floatBuffer(0.1)))
+        XCTAssertFalse(AppleSpeechCapture.isVoiceActivity(floatBuffer(0)))
+        XCTAssertFalse(AppleSpeechCapture.isVoiceActivity(int16Buffer(10)))
+        XCTAssertTrue(AppleSpeechCapture.isVoiceActivity(int16Buffer(3000)))
+        XCTAssertFalse(AppleSpeechCapture.isVoiceActivity(floatBuffer(0.5, frames: 0)))
+    }
+
     func testPrematureCompletionDiscardsTurnAndLeavesRecordingImmediately() async {
         let name = "ConverseSpeechTests.\(UUID())"
         let defaults = UserDefaults(suiteName: name)!
@@ -219,7 +247,7 @@ private final class CallbackSpeech: SpeechCapture {
     let adapter = AppleSpeechCapture()
     var onFailure: (() -> Void)?
     var cancels = 0
-    func start(onSpeech: @escaping () -> Void, onFailure: @escaping () -> Void) async throws {
+    func start(onSpeech: @escaping () -> Void, onVoiceActivity: @escaping () -> Void, onFailure: @escaping () -> Void) async throws {
         self.onFailure = onFailure
     }
     func finish() async throws -> String { try await adapter.finish() }

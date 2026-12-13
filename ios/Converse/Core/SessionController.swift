@@ -38,8 +38,10 @@ public protocol SpeechCapture: AnyObject {
     /// Requests microphone access, prepares the on-device speech model, and
     /// starts capture. `onSpeech` is called whenever the transcript changes
     /// (the controller derives silence from it). `onFailure` is called if
-    /// recognition ends before `finish()`. Never log recognized text.
-    func start(onSpeech: @escaping () -> Void, onFailure: @escaping () -> Void) async throws
+    /// recognition ends before `finish()`. `onVoiceActivity` reports that the
+    /// microphone level is above a fixed threshold. It carries no words and no
+    /// audio. Never log recognized text.
+    func start(onSpeech: @escaping () -> Void, onVoiceActivity: @escaping () -> Void, onFailure: @escaping () -> Void) async throws
     /// Ends audio input and waits for the recognizer's final result.
     func finish() async throws -> String
     func cancel()
@@ -129,6 +131,9 @@ public final class SessionController: ObservableObject {
     public static let phoneIdentifierDefaultsKey = "phoneIdentifier"
     /// Silence after speech that ends a turn.
     public static let silenceSeconds: TimeInterval = 4.0
+    /// Microphone voice activity restarts the silence countdown only this long
+    /// after the last transcript change, so a turn submits within about 14 s of it.
+    public static let voiceActivityWindowSeconds: TimeInterval = 10
     /// Hard limit for one captured turn.
     public static let captureLimitSeconds: TimeInterval = 300
     /// How long a dropped conversation connection is retried before the conversation ends.
@@ -519,6 +524,7 @@ public final class SessionController: ObservableObject {
                 } else if self.captureID == id {
                     self.speechDetected(capture: id)
                 }
+            }, onVoiceActivity: {
             }, onFailure: { [weak self] in
                 guard let self, self.captureID == id else { return }
                 self.captureFailed(nil)
@@ -640,6 +646,7 @@ public final class SessionController: ObservableObject {
             try await recognition.start(onSpeech: { [weak self] in
                 guard let self, self.captureID == id else { return }
                 self.speechDetected(capture: id)
+            }, onVoiceActivity: {
             }, onFailure: { [weak self] in
                 guard let self, self.captureID == id else { return }
                 self.captureFailed(nil)
