@@ -2,9 +2,15 @@ import AVFoundation
 import ConverseCore
 
 @MainActor
-final class PCMPlayer: ConversationPlayer {
+final class PCMPlayer: ConversationPlayer, TonePlayer {
     private var engine: AVAudioEngine?
     private var node: AVAudioPlayerNode?
+    private var toneNode: AVAudioPlayerNode?
+    private let toneBuffers: [ListeningTone: AVAudioPCMBuffer] = {
+        var buffers: [ListeningTone: AVAudioPCMBuffer] = [:]
+        for tone in [ListeningTone.submitted, .bargeIn] { buffers[tone] = PCMPlayer.makeToneBuffer(tone) }
+        return buffers
+    }()
     private let lifetime = PCMPlaybackLifetime()
     private var observations: [NSObjectProtocol] = []
     private var queue = PCMPlaybackQueue()
@@ -47,6 +53,12 @@ final class PCMPlayer: ConversationPlayer {
         // A fresh engine has an empty graph; start() raises an uncatchable ObjC exception
         // unless the output chain exists, so touching mainMixerNode connects it to the output.
         _ = engine.mainMixerNode
+        if let format = toneBuffers[.submitted]?.format {
+            let tone = AVAudioPlayerNode()
+            engine.attach(tone)
+            engine.connect(tone, to: engine.mainMixerNode, format: format)
+            toneNode = tone
+        }
         do {
             try engine.start()
         } catch {
@@ -60,9 +72,48 @@ final class PCMPlayer: ConversationPlayer {
         stop()
         for observation in observations { NotificationCenter.default.removeObserver(observation) }
         observations.removeAll()
+        toneNode?.stop()
         engine?.stop()
         engine = nil
+        toneNode = nil
         needsRestart = false
+    }
+
+    /// Plays a listening tone on the call's engine. Does nothing without a running engine;
+    /// never creates, starts or stops one, and never touches the reply node.
+    func play(_ tone: ListeningTone) {
+        guard let engine, engine.isRunning, let toneNode, let buffer = toneBuffers[tone] else { return }
+        toneNode.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
+        toneNode.play()
+    }
+
+    /// Synthesizes a tone in the reply format: submitted is two 70 ms notes (660 then 880 Hz)
+    /// with a 20 ms gap; barge-in is one 120 ms note at 440 Hz. 5 ms linear fades, amplitude 0.25.
+    static func makeToneBuffer(_ tone: ListeningTone) -> AVAudioPCMBuffer? {
+        let rate = 24000.0
+        let notes: [(hz: Double, seconds: Double)]
+        let gap = 0.020
+        switch tone {
+        case .submitted: notes = [(660, 0.070), (880, 0.070)]
+        case .bargeIn: notes = [(440, 0.120)]
+        }
+        var samples: [Float] = []
+        for (index, note) in notes.enumerated() {
+            if index > 0 { samples += [Float](repeating: 0, count: Int(gap * rate)) }
+            let count = Int(note.seconds * rate)
+            let fade = Int(0.005 * rate)
+            for i in 0..<count {
+                let envelope = min(1, Double(min(i, count - 1 - i)) / Double(fade))
+                samples.append(Float(0.25 * envelope * sin(2 * .pi * note.hz * Double(i) / rate)))
+            }
+        }
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate,
+                                         channels: 1, interleaved: false),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
+              let data = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = buffer.frameCapacity
+        for (i, v) in samples.enumerated() { data[i] = v }
+        return buffer
     }
 
     /// Playback starts at 200 ms buffered, or at short-reply EOF. Uses the call's engine;

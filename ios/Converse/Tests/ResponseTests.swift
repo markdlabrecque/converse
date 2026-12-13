@@ -157,7 +157,7 @@ final class ResponseLifecycleTests: XCTestCase {
         addTeardownBlock { defaults.removePersistentDomain(forName: name) }
         session = SessionController(defaults: defaults, transport: transport, recognition: speech,
                                     timer: DeadlineTimer(), silenceTimer: DeadlineTimer(), player: player, call: call,
-                                    retryTimer: DeadlineTimer(), windowTimer: DeadlineTimer(), connectTimer: DeadlineTimer(), speaker: FakeSpeaker(),
+                                    retryTimer: DeadlineTimer(), windowTimer: DeadlineTimer(), connectTimer: DeadlineTimer(), speaker: FakeSpeaker(), tones: FakeTones(),
                                     log: { [weak self] level, message in if level == .error { self?.logs.append(message) } else { self?.notices.append(message) } })
         addTeardownBlock { [session, transport, player, speech] in
             await MainActor.run {

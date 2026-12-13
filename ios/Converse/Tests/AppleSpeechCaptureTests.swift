@@ -44,7 +44,7 @@ final class AppleSpeechCaptureTests: XCTestCase {
                                            recognition: speech, timer: timer, silenceTimer: silence,
                                            player: SpeechTestPlayer(), call: FakeCall(),
                                            retryTimer: DeadlineTimer(), windowTimer: DeadlineTimer(), connectTimer: DeadlineTimer(),
-                                           speaker: FakeSpeaker())
+                                           speaker: FakeSpeaker(), tones: FakeTones())
         controller.serverURL = "ws://localhost:8080/conversation"
         await controller.connect()
         await controller.startConversation()

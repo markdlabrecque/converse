@@ -126,6 +126,15 @@ public protocol PhraseSpeaker: AnyObject {
     func stop()
 }
 
+/// The two short listening tones. They are fixed, never logged and never sent to the server.
+public enum ListeningTone: Hashable { case submitted, bargeIn }
+
+/// Plays a listening tone. Playing never blocks and a failure never ends the call.
+@MainActor
+public protocol TonePlayer: AnyObject {
+    func play(_ tone: ListeningTone)
+}
+
 @MainActor
 public final class SessionController: ObservableObject {
     public enum State: String {
@@ -197,6 +206,7 @@ public final class SessionController: ObservableObject {
     private let windowTimer: CaptureTimer
     private let connectTimer: CaptureTimer
     private let speaker: PhraseSpeaker
+    private let tones: TonePlayer
     private let logLine: (LogLevel, String) -> Void
     private let now: () -> Date
     /// When the current reconnect window began, and the numbered attempt in flight.
@@ -232,6 +242,7 @@ public final class SessionController: ObservableObject {
                 player: ConversationPlayer, call: ConversationCall,
                 retryTimer: CaptureTimer, windowTimer: CaptureTimer, connectTimer: CaptureTimer,
                 speaker: PhraseSpeaker,
+                tones: TonePlayer,
                 log: @escaping (LogLevel, String) -> Void = { _, _ in },
                 now: @escaping () -> Date = Date.init) {
         self.defaults = defaults
@@ -245,6 +256,7 @@ public final class SessionController: ObservableObject {
         self.windowTimer = windowTimer
         self.connectTimer = connectTimer
         self.speaker = speaker
+        self.tones = tones
         self.logLine = log
         self.now = now
         serverURL = defaults.string(forKey: Self.urlDefaultsKey) ?? Self.exampleURL
@@ -576,6 +588,7 @@ public final class SessionController: ObservableObject {
             pending?.cancel()
             player.stop()
         }
+        tones.play(.bargeIn)
         state = .recording
         isFinalizing = false
         isPreparing = false
@@ -794,6 +807,7 @@ public final class SessionController: ObservableObject {
             await resumeListeningIfActive()
             return
         }
+        tones.play(.submitted)
         // An interrupted reply is still arriving: the server would close the socket on a new turn.
         if let current = reply, current.interrupted, !current.networkFinished {
             heldText = text
