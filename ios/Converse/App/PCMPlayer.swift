@@ -44,6 +44,9 @@ final class PCMPlayer: ConversationPlayer {
             Task { @MainActor in self?.interrupted() }
         })
         #endif
+        // A fresh engine has an empty graph; start() raises an uncatchable ObjC exception
+        // unless the output chain exists, so touching mainMixerNode connects it to the output.
+        _ = engine.mainMixerNode
         do {
             try engine.start()
         } catch {
