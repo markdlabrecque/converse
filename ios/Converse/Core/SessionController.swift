@@ -131,6 +131,9 @@ public final class SessionController: ObservableObject {
     public static let phoneIdentifierDefaultsKey = "phoneIdentifier"
     /// Silence after speech that ends a turn.
     public static let silenceSeconds: TimeInterval = 4.0
+    /// Microphone voice activity restarts the silence countdown only this long
+    /// after the last transcript change, so a turn submits within about 14 s of it.
+    public static let voiceActivityWindowSeconds: TimeInterval = 10
     /// Hard limit for one captured turn.
     public static let captureLimitSeconds: TimeInterval = 300
     /// How long a dropped conversation connection is retried before the conversation ends.
@@ -201,6 +204,8 @@ public final class SessionController: ObservableObject {
     private var callID: UUID?
     private var captureID: UUID?
     private var overlapCaptureID: UUID?
+    private var lastSpeechAt: Date?
+    private var voiceActivityRestarts = 0
     private var receiver: Task<Void, Never>?
     private var playback: Task<Void, Never>?
     private var response = ResponseAccumulator()
@@ -377,6 +382,8 @@ public final class SessionController: ObservableObject {
         overlapCaptureID = nil
         heldText = nil
         captureID = nil
+        lastSpeechAt = nil
+        voiceActivityRestarts = 0
         isFinalizing = false
         isPreparing = false
         isConversationActive = false
@@ -493,6 +500,8 @@ public final class SessionController: ObservableObject {
             // Discard the turn, including preparation and finalization. Nothing is sent.
             guard state == .recording else { return }
             captureID = nil
+            lastSpeechAt = nil
+            voiceActivityRestarts = 0
             isFinalizing = false
             isPreparing = false
             timer.cancel()
@@ -512,6 +521,8 @@ public final class SessionController: ObservableObject {
         guard isConversationActive, !isMuted, state == .playing, captureID == nil else { return }
         let id = UUID()
         captureID = id
+        lastSpeechAt = nil
+        voiceActivityRestarts = 0
         overlapCaptureID = id
         do {
             try await recognition.start(onSpeech: { [weak self] in
@@ -521,7 +532,9 @@ public final class SessionController: ObservableObject {
                 } else if self.captureID == id {
                     self.speechDetected(capture: id)
                 }
-            }, onVoiceActivity: {
+            }, onVoiceActivity: { [weak self] in
+                guard let self, self.overlapCaptureID != id else { return }
+                self.voiceActivityDetected(capture: id)
             }, onFailure: { [weak self] in
                 guard let self, self.captureID == id else { return }
                 self.captureFailed(nil)
@@ -596,6 +609,8 @@ public final class SessionController: ObservableObject {
     private func cancelOverlapCapture() {
         guard overlapCaptureID != nil else { return }
         captureID = nil
+        lastSpeechAt = nil
+        voiceActivityRestarts = 0
         overlapCaptureID = nil
         recognition.cancel()
     }
@@ -620,6 +635,8 @@ public final class SessionController: ObservableObject {
             return
         }
         captureID = nil
+        lastSpeechAt = nil
+        voiceActivityRestarts = 0
         isFinalizing = false
         isPreparing = false
         timer.cancel()
@@ -634,6 +651,8 @@ public final class SessionController: ObservableObject {
         guard state == .ready else { return }
         let id = UUID()
         captureID = id
+        lastSpeechAt = nil
+        voiceActivityRestarts = 0
         state = .recording
         // Permissions and model preparation can suspend. Do not allow submit
         // until startup finishes.
@@ -643,7 +662,8 @@ public final class SessionController: ObservableObject {
             try await recognition.start(onSpeech: { [weak self] in
                 guard let self, self.captureID == id else { return }
                 self.speechDetected(capture: id)
-            }, onVoiceActivity: {
+            }, onVoiceActivity: { [weak self] in
+                self?.voiceActivityDetected(capture: id)
             }, onFailure: { [weak self] in
                 guard let self, self.captureID == id else { return }
                 self.captureFailed(nil)
@@ -662,6 +682,22 @@ public final class SessionController: ObservableObject {
     // after speech has been heard.
     private func speechDetected(capture id: UUID) {
         guard state == .recording, !isFinalizing else { return }
+        lastSpeechAt = now()
+        scheduleSilence(capture: id)
+    }
+
+    // Microphone level above the threshold keeps a running countdown from
+    // cutting off a long sentence the recognizer has not yet reported. It never
+    // starts a countdown, and stops helping 10 s after the last transcript change.
+    private func voiceActivityDetected(capture id: UUID) {
+        guard state == .recording, !isFinalizing, captureID == id, overlapCaptureID != id,
+              let last = lastSpeechAt,
+              now().timeIntervalSince(last) < Self.voiceActivityWindowSeconds else { return }
+        voiceActivityRestarts += 1
+        scheduleSilence(capture: id)
+    }
+
+    private func scheduleSilence(capture id: UUID) {
         silenceTimer.schedule(after: Self.silenceSeconds) { [weak self] in
             Task { @MainActor in
                 guard let self, self.captureID == id else { return }
@@ -678,6 +714,8 @@ public final class SessionController: ObservableObject {
         isConversationActive = false
         conversationStartedAt = nil
         captureID = nil
+        lastSpeechAt = nil
+        voiceActivityRestarts = 0
         overlapCaptureID = nil
         heldText = nil
         isFinalizing = false
@@ -720,9 +758,12 @@ public final class SessionController: ObservableObject {
         }
         guard captureID == id else { return }
         captureID = nil
+        let restarts = voiceActivityRestarts
+        lastSpeechAt = nil
+        voiceActivityRestarts = 0
         isFinalizing = false
         recognition.cancel()
-        notice("Capture submitted: \(reason), \(text.utf8.count) UTF-8 bytes")
+        notice("Capture submitted: \(reason), \(text.utf8.count) UTF-8 bytes, \(restarts) voice-activity restarts")
         guard !text.isEmpty else {
             // Nothing was said before the limit: keep listening.
             state = .ready
@@ -879,6 +920,8 @@ public final class SessionController: ObservableObject {
         transport.disconnect()
         cancelOverlapCapture()
         captureID = nil
+        lastSpeechAt = nil
+        voiceActivityRestarts = 0
         isFinalizing = false
         isPreparing = false
         timer.cancel()
@@ -947,6 +990,8 @@ public final class SessionController: ObservableObject {
         transport.disconnect()
         cancelOverlapCapture()
         captureID = nil
+        lastSpeechAt = nil
+        voiceActivityRestarts = 0
         isFinalizing = false
         isPreparing = false
         timer.cancel()
