@@ -276,6 +276,8 @@ private final class SpeechTestTimer: CaptureTimer {
 
 @MainActor
 private final class SpeechTestPlayer: ConversationPlayer {
+    func open() throws {}
+    func close() {}
     func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
                      onRouteChange: @escaping () -> Void) throws {}
     func enqueue(pcm: Data) throws {}

@@ -77,9 +77,14 @@ public protocol CaptureTimer: AnyObject {
 /// `beginStream(onStarted:onFailure:onRouteChange:)` once, `enqueue(pcm:)` for each chunk, then `endStream()`, which returns only
 /// after every enqueued chunk has played. `beginStream` and `enqueue` throw if playback cannot
 /// run or has been interrupted. `stop()` discards queued audio and makes a pending
-/// `endStream()` throw `CancellationError`.
+/// `endStream()` throw `CancellationError`. The player owns one engine per call: `open()` when the
+/// call starts, `close()` when it ends; replies in between reuse it.
 @MainActor
 public protocol ConversationPlayer: AnyObject {
+    /// Creates and starts the call's playback engine. Throws if it cannot start.
+    func open() throws
+    /// Stops any reply and tears the call's engine down.
+    func close()
     /// Start means the node started, not first enqueue. Failure is delivered even before EOF.
     /// `onRouteChange`: the audio route changed (headphones or Bluetooth on or off). The stream
     /// is over and the player is stopped; the conversation continues with the next reply.
@@ -87,6 +92,7 @@ public protocol ConversationPlayer: AnyObject {
                      onRouteChange: @escaping () -> Void) throws
     func enqueue(pcm: Data) throws
     func endStream() async throws
+    /// Stops the reply and clears the stream. The call's engine keeps running.
     func stop()
 }
 
@@ -466,6 +472,15 @@ public final class SessionController: ObservableObject {
             endCall(failed: true)
             return
         }
+        do {
+            try player.open()
+        } catch {
+            let failure = error as NSError
+            log("Playback did not start: \(failure.domain) code \(failure.code)")
+            self.error = .callRefused
+            endCall(failed: true)
+            return
+        }
         isConversationActive = true
         conversationStartedAt = Date()
         await resumeListeningIfActive()
@@ -476,12 +491,14 @@ public final class SessionController: ObservableObject {
         guard let id = callID else { return }
         callID = nil
         isMuted = false
+        player.close()
         call.end(id: id, failed: failed)
     }
 
     /// iOS ended the call (the user, another call, or the system).
     private func callEnded(inBackground: Bool) {
         cancelOverlapCapture()
+        if callID != nil { player.close() }
         callID = nil
         isMuted = false
         if inBackground { disconnect() } else { endConversation() }

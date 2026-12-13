@@ -12,25 +12,22 @@ final class PCMPlayer: ConversationPlayer {
     private var streaming = false
     private var onRouteChange: (() -> Void)?
 
-    /// One engine per reply. Playback starts at 200 ms buffered, or at short-reply EOF.
-    func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
-                     onRouteChange: @escaping () -> Void) throws {
-        stop()
-        let format = try Self.makeBuffer(pcm: Data(count: 2)).format
-        // The call owns the audio session. It stays active between turns.
+    /// Engines created over the player's life. Tests assert one per call.
+    private(set) var enginesCreated = 0
+    /// True once iOS stopped or reconfigured the engine; the next reply restarts it.
+    private var needsRestart = false
+
+    /// Creates and starts the call's one engine. Does nothing if it is already open.
+    func open() throws {
+        guard engine == nil else { return }
         let engine = AVAudioEngine()
-        let node = AVAudioPlayerNode()
         self.engine = engine
-        self.node = node
-        engine.attach(node)
-        engine.connect(node, to: engine.mainMixerNode, format: format)
-        let id = lifetime.begin(onStarted: onStarted, onFailure: onFailure)
-        self.onRouteChange = onRouteChange
-        streaming = true
+        enginesCreated += 1
+        needsRestart = false
         observations.append(NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.routeChanged(id) }
+            Task { @MainActor in self?.configurationChanged() }
         })
         #if os(iOS)
         observations.append(NotificationCenter.default.addObserver(
@@ -39,20 +36,51 @@ final class PCMPlayer: ConversationPlayer {
             let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             guard let raw, let reason = AVAudioSession.RouteChangeReason(rawValue: raw),
                   reason == .newDeviceAvailable || reason == .oldDeviceUnavailable else { return }
-            Task { @MainActor in self?.routeChanged(id) }
+            Task { @MainActor in self?.configurationChanged() }
         })
         observations.append(NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.interrupted(id) }
+            Task { @MainActor in self?.interrupted() }
         })
         #endif
         do {
             try engine.start()
         } catch {
-            stop()
+            close()
             throw error
         }
+    }
+
+    /// Stops the reply and tears the call's engine down.
+    func close() {
+        stop()
+        for observation in observations { NotificationCenter.default.removeObserver(observation) }
+        observations.removeAll()
+        engine?.stop()
+        engine = nil
+        needsRestart = false
+    }
+
+    /// Playback starts at 200 ms buffered, or at short-reply EOF. Uses the call's engine;
+    /// it only restarts it if iOS stopped it since the last reply.
+    func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
+                     onRouteChange: @escaping () -> Void) throws {
+        stop()
+        guard let engine else { throw ResponseError.invalid }
+        let format = try Self.makeBuffer(pcm: Data(count: 2)).format
+        if needsRestart || !engine.isRunning {
+            engine.stop()
+            try engine.start()
+            needsRestart = false
+        }
+        let node = AVAudioPlayerNode()
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: format)
+        self.node = node
+        _ = lifetime.begin(onStarted: onStarted, onFailure: onFailure)
+        self.onRouteChange = onRouteChange
+        streaming = true
     }
 
     /// Schedules one chunk behind those already queued. Never waits for playback.
@@ -94,10 +122,11 @@ final class PCMPlayer: ConversationPlayer {
         finishStream(id)
     }
 
-    // An audio-engine change or session interruption fails the stream: later
-    // enqueue and endStream calls throw, and a waiting endStream fails now.
-    private func interrupted(_ id: UUID) {
-        guard lifetime.id == id else { return }
+    // A session interruption fails the stream: later enqueue and endStream calls
+    // throw, and a waiting endStream fails now. Between replies it marks a restart.
+    private func interrupted() {
+        needsRestart = true
+        guard streaming, let id = lifetime.id else { return }
         // Invalidates callbacks and notifies the controller even before endStream.
         lifetime.fail(id)
         teardown()
@@ -105,15 +134,20 @@ final class PCMPlayer: ConversationPlayer {
     }
 
     // A route or configuration change ends the stream without failing it: a waiting
-    // endStream throws CancellationError and the controller drops the reply.
-    private func routeChanged(_ id: UUID) {
-        guard lifetime.id == id else { return }
+    // endStream throws CancellationError and the controller drops the reply. The call
+    // keeps its engine; the next reply restarts it if iOS stopped it.
+    private func configurationChanged() {
+        needsRestart = true
+        guard streaming, lifetime.id != nil else { return }
         let callback = onRouteChange
         lifetime.stop()
         teardown()
         streaming = false
         callback?()
     }
+
+    /// Test seam: behaves as an engine configuration change.
+    func simulateConfigurationChange() { configurationChanged() }
 
     private func finishStream(_ id: UUID) {
         lifetime.succeed(id)
@@ -151,14 +185,14 @@ final class PCMPlayer: ConversationPlayer {
         streaming = false
     }
 
+    /// Stops only the reply node. The call's engine keeps running.
     private func teardown() {
-        for observation in observations { NotificationCenter.default.removeObserver(observation) }
-        observations.removeAll()
         onRouteChange = nil
-        node?.stop()
-        engine?.stop()
+        if let node {
+            node.stop()
+            engine?.detach(node)
+        }
         node = nil
-        engine = nil
         queue = PCMPlaybackQueue()
         ended = false
     }
