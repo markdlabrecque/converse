@@ -16,6 +16,7 @@ final class SessionControllerTests: XCTestCase {
     private var window: FakeTimer!
     private var connectTimer: FakeTimer!
     private var speaker: FakeSpeaker!
+    private var tones: FakeTones!
     private var player: FakePlayer!
     private var call: FakeCall!
     private var session: SessionController!
@@ -34,12 +35,13 @@ final class SessionControllerTests: XCTestCase {
         window = FakeTimer()
         connectTimer = FakeTimer()
         speaker = FakeSpeaker()
+        tones = FakeTones()
         player = FakePlayer()
         call = FakeCall()
         session = SessionController(defaults: defaults, transport: transport, recognition: speech,
                                     timer: timer, silenceTimer: silence, player: player, call: call,
                                     retryTimer: retry, windowTimer: window, connectTimer: connectTimer,
-                                    speaker: speaker,
+                                    speaker: speaker, tones: tones,
                                     log: { [weak self] level, message in if level == .error { self?.logs.append(message) } else { self?.notices.append(message) } },
                                     now: { [weak self] in self?.clock ?? Date() })
         addTeardownBlock { [session, speech, transport, call, defaultsName] in
@@ -77,7 +79,7 @@ final class SessionControllerTests: XCTestCase {
                                          silenceTimer: FakeTimer(), player: FakePlayer(),
                                          call: FakeCall(), retryTimer: FakeTimer(),
                                          windowTimer: FakeTimer(), connectTimer: FakeTimer(),
-                                         speaker: FakeSpeaker())
+                                         speaker: FakeSpeaker(), tones: FakeTones())
         XCTAssertEqual(reloaded.phoneIdentifier, id)
     }
 
@@ -141,7 +143,7 @@ final class SessionControllerTests: XCTestCase {
                                          silenceTimer: FakeTimer(), player: FakePlayer(),
                                          call: FakeCall(), retryTimer: FakeTimer(),
                                          windowTimer: FakeTimer(), connectTimer: FakeTimer(),
-                                         speaker: FakeSpeaker())
+                                         speaker: FakeSpeaker(), tones: FakeTones())
         XCTAssertEqual(reloaded.serverURL, session.serverURL)
         XCTAssertEqual(defaults.persistentDomain(forName: defaultsName) as? [String: String],
                        [SessionController.urlDefaultsKey: session.serverURL])
@@ -1441,6 +1443,138 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertNotNil(session.error?.phoneText)
     }
 
+    // MARK: Listening tones (#138)
+
+    func testSilenceSubmitPlaysSubmittedToneOnce() async {
+        makeSession()
+        await connect()
+        speech.text = "hello"
+        await session.startConversation()
+        speech.onSpeech?()
+        let sent = expectation(description: "sent")
+        transport.onSend = { sent.fulfill() }
+        silence.fire()
+        await fulfillment(of: [sent], timeout: 2)
+        XCTAssertEqual(tones.plays, [.submitted])
+        session.disconnect()
+    }
+
+    func testCaptureLimitSubmitPlaysSubmittedToneOnce() async {
+        makeSession()
+        await connect()
+        speech.text = "hello"
+        await session.startConversation()
+        let sent = expectation(description: "sent")
+        transport.onSend = { sent.fulfill() }
+        timer.fire()
+        await fulfillment(of: [sent], timeout: 2)
+        XCTAssertEqual(tones.plays, [.submitted])
+        session.disconnect()
+    }
+
+    func testSubmitHeldBehindInterruptedReplyPlaysSubmittedToneWhenHeldNotWhenSent() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.text = "next question"
+        try await bargeIn()
+        XCTAssertEqual(tones.plays, [.submitted, .bargeIn], "first turn's tone, then one barge-in tone")
+        await session.submitCapture()
+        XCTAssertEqual(tones.plays, [.submitted, .bargeIn, .submitted])
+        pushReplyFrames(audio: 1, done: true)
+        try await waitUntil("held text sent") { self.transport.sent.count == 2 }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(tones.plays, [.submitted, .bargeIn, .submitted])
+    }
+
+    func testBargeInPlaysBargeInToneOnceAndNoSubmittedTone() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await bargeIn()
+        speech.onSpeech?()
+        XCTAssertEqual(tones.plays, [.submitted, .bargeIn], "first turn's tone, then one barge-in tone")
+    }
+
+    func testEmptyTranscriptPlaysNoTone() async throws {
+        makeSession()
+        await connect()
+        speech.text = "  "
+        await session.startConversation()
+        await session.submitCapture()
+        XCTAssertTrue(tones.plays.isEmpty)
+        session.disconnect()
+    }
+
+    func testOverLongTranscriptPlaysNoTone() async throws {
+        makeSession()
+        await connect()
+        speech.text = String(repeating: "a", count: 16385)
+        await session.startConversation()
+        await session.submitCapture()
+        XCTAssertNotNil(session.error)
+        XCTAssertTrue(tones.plays.isEmpty)
+        session.disconnect()
+    }
+
+    func testCaptureFailurePlaysNoTone() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.finishError = SpeechCaptureError.noFinalResult
+        await session.submitCapture()
+        XCTAssertTrue(tones.plays.isEmpty)
+    }
+
+    func testMuteDuringUtterancePlaysNoTone() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.holdFinish = true
+        let submitting = AsyncTestGate.Operation { await self.session.submitCapture() }
+        defer { submitting.cancel() }
+        try await speech.events.wait(until: { self.speech.pendingFinish != nil }, named: "finalization held")
+        call.setMuted(true)
+        speech.pendingFinish?.resume(returning: "discard me")
+        speech.pendingFinish = nil
+        try await submitting.join(named: "finalization returned")
+        XCTAssertTrue(tones.plays.isEmpty)
+    }
+
+    func testReplyEndedByRouteChangePlaysNoTone() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await startReply()
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        player.routeChange()
+        try await waitUntil("listening") { self.session.state == .recording }
+        XCTAssertEqual(tones.plays, [.submitted], "Only the first turn's tone")
+    }
+
+    func testStartingCapturePlaysNoTone() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertTrue(tones.plays.isEmpty)
+        session.disconnect()
+    }
+
+    func testReplyThatPlaysToTheEndPlaysNoTone() async throws {
+        makeSession()
+        await connect()
+        player.holdEnd = true
+        await session.startConversation()
+        try await startReply(done: true)
+        player.onStarted?()
+        try await waitUntil("end stream pending") { self.player.pendingEnd != nil }
+        player.drain()
+        try await waitUntil("next turn") { self.session.state == .recording }
+        XCTAssertEqual(tones.plays, [.submitted], "Only the first turn's tone")
+    }
+
     func testTranscriptBeforeDoneIsHeldAndSentOnceWhenDoneArrives() async throws {
         makeSession()
         await connect()
@@ -2051,6 +2185,11 @@ private final class FakePlayer: ConversationPlayer {
 
 /// Records phrases and holds their completions until the test finishes them.
 @MainActor
+final class FakeTones: TonePlayer {
+    private(set) var plays: [ListeningTone] = []
+    func play(_ tone: ListeningTone) { plays.append(tone) }
+}
+
 final class FakeSpeaker: PhraseSpeaker {
     private(set) var phrases: [FixedPhrase] = []
     private(set) var stops = 0
