@@ -816,7 +816,7 @@ private final class ResponseSpeech: SpeechCapture {
     var overlapStarts = 0
     var isReplyPlaying: () -> Bool = { false }
     var onStart: (() -> Void)?
-    func start(onSpeech: @escaping () -> Void, onFailure: @escaping () -> Void) async throws {
+    func start(onSpeech: @escaping () -> Void, onVoiceActivity: @escaping () -> Void, onFailure: @escaping () -> Void) async throws {
         if isReplyPlaying() { overlapStarts += 1 } else { starts += 1 }
         onStart?()
         events.signal()

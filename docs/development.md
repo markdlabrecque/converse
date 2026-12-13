@@ -203,6 +203,14 @@ Converse now waits 4.0 seconds of silence before submitting, and new final text 
 | --- | --- | --- |
 | Speak a long message with deliberate 3 s pauses mid-sentence | The message is submitted whole as one turn, not split at the pauses | Pending |
 
+### Cut-off mid-word checklist (#139)
+
+The silence countdown also restarts on microphone voice activity (at or above -40 dBFS, at most 10 s past the last recognized word) so a long sentence is not cut mid-word ([#139](https://github.com/markdlabrecque/converse/issues/139)). The row below needs a physical iPhone. Only the owner changes a row from Pending.
+
+| Check | Expected outcome | Result |
+| --- | --- | --- |
+| Speak one long, continuous sentence with no pause for 30 s or more | It is never cut mid-word and is submitted whole about 4.0 s after you stop | Pending |
+
 ## CarPlay
 
 Converse has a CarPlay voice-based conversation scene ([#119](https://github.com/markdlabrecque/converse/issues/119)); see the [README's CarPlay section](../ios/Converse/README.md#carplay). The coding agent ran the rows it could in CarPlay Simulator on December 11, 2026; rows that need speech, the lock screen or a car stay Pending until the owner records a result.
