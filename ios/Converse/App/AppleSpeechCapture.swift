@@ -14,6 +14,7 @@ final class AppleSpeechCapture: SpeechCapture {
     private var configObserver: NSObjectProtocol?
     private var analyzerFormat: AVAudioFormat?
     private var failureHandler: (() -> Void)?
+    private var voiceActivityHandler: (@Sendable () -> Void)?
     private var isCapturing = false
 
     /// How to pick the tap format. The tap must always use the hardware input
@@ -26,8 +27,27 @@ final class AppleSpeechCapture: SpeechCapture {
 
     nonisolated static let voiceActivityThresholdDBFS: Float = -40
 
+    /// Content-free level check: RMS of all samples in dBFS against the
+    /// threshold. Nothing is kept; the buffer is only read.
     nonisolated static func isVoiceActivity(_ buffer: AVAudioPCMBuffer) -> Bool {
-        false
+        let frames = Int(buffer.frameLength)
+        let channels = Int(buffer.format.channelCount)
+        guard frames > 0, channels > 0 else { return false }
+        var sum = 0.0
+        if let data = buffer.floatChannelData {
+            for c in 0..<channels {
+                for i in 0..<frames { let v = Double(data[c][i]); sum += v * v }
+            }
+        } else if let data = buffer.int16ChannelData {
+            for c in 0..<channels {
+                for i in 0..<frames { let v = Double(data[c][i]) / 32768; sum += v * v }
+            }
+        } else {
+            return false
+        }
+        let rms = (sum / Double(frames * channels)).squareRoot()
+        guard rms > 0 else { return false }
+        return Float(20 * log10(rms)) >= voiceActivityThresholdDBFS
     }
 
     nonisolated static func tapFormat(reported: AVAudioFormat, hardware: AVAudioFormat) -> TapFormatDecision {
@@ -114,6 +134,12 @@ final class AppleSpeechCapture: SpeechCapture {
             // The input route can change while the analyzer or scene is starting.
             self.analyzerFormat = analyzerFormat
             failureHandler = onFailure
+            voiceActivityHandler = { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.operation == id else { return }
+                    onVoiceActivity()
+                }
+            }
             observeConfigurationChanges(id)
             try installTapAndStart(analyzerFormat: analyzerFormat, continuation: continuation)
             isCapturing = true
@@ -146,7 +172,8 @@ final class AppleSpeechCapture: SpeechCapture {
                 }
                 input.installTap(onBus: 0, bufferSize: 4096, format: format,
                                  block: Self.makeTap(converter: converter, format: analyzerFormat,
-                                                     continuation: continuation))
+                                                     continuation: continuation,
+                                                     onVoiceActivity: voiceActivityHandler))
                 hasTap = true
                 engine.prepare()
                 do {
@@ -205,9 +232,11 @@ final class AppleSpeechCapture: SpeechCapture {
     // isolation and only touches the converter and the input stream.
     nonisolated private static func makeTap(
         converter: AVAudioConverter, format: AVAudioFormat,
-        continuation: AsyncStream<AnalyzerInput>.Continuation
+        continuation: AsyncStream<AnalyzerInput>.Continuation,
+        onVoiceActivity: (@Sendable () -> Void)?
     ) -> (AVAudioPCMBuffer, AVAudioTime) -> Void {
         return { buffer, _ in
+            if isVoiceActivity(buffer) { onVoiceActivity?() }
             guard let converted = convert(buffer, using: converter, to: format) else { return }
             continuation.yield(AnalyzerInput(buffer: converted))
         }
@@ -318,6 +347,7 @@ final class AppleSpeechCapture: SpeechCapture {
         configObserver = nil
         isCapturing = false
         failureHandler = nil
+        voiceActivityHandler = nil
         analyzerFormat = nil
         stopAudio()
         inputContinuation?.finish()
