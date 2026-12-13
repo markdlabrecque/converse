@@ -211,6 +211,14 @@ The silence countdown also restarts on microphone voice activity (at or above -4
 | --- | --- | --- |
 | Speak one long, continuous sentence with no pause for 30 s or more | It is never cut mid-word and is submitted whole about 4.0 s after you stop | Pending |
 
+### Bluetooth reply start (#136)
+
+The call now keeps one playback engine for its whole length, so a reply does not rebuild the audio engine ([#136](https://github.com/markdlabrecque/converse/issues/136)). The row below needs a physical iPhone with a Bluetooth headset. Only the owner changes a row from Pending.
+
+| Check | Expected outcome | Result |
+| --- | --- | --- |
+| On a Bluetooth headset, hold a conversation of several replies | There is no noticeable gap before replies and the screen does not freeze when a reply starts | Pending |
+
 ## CarPlay
 
 Converse has a CarPlay voice-based conversation scene ([#119](https://github.com/markdlabrecque/converse/issues/119)); see the [README's CarPlay section](../ios/Converse/README.md#carplay). The coding agent ran the rows it could in CarPlay Simulator on December 11, 2026; rows that need speech, the lock screen or a car stay Pending until the owner records a result.

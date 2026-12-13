@@ -750,6 +750,8 @@ private final class ResponseTransport: ConversationTransport {
 
 @MainActor
 private final class ResponsePlayer: ConversationPlayer {
+    func open() throws {}
+    func close() {}
     let events: AsyncTestGate
     init(events: AsyncTestGate) { self.events = events }
     var pending: CheckedContinuation<Void, Error>?

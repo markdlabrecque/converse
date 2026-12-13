@@ -1040,6 +1040,45 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertTrue(call.ends.isEmpty)
     }
 
+    func testPlayerOpensOncePerCallAndClosesWhenItEnds() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        XCTAssertEqual(player.opens, 1)
+        XCTAssertEqual(player.closes, 0)
+        session.endConversation()
+        session.endConversation()
+        XCTAssertEqual(player.closes, 1)
+        await connect()
+        await session.startConversation()
+        XCTAssertEqual(player.opens, 2)
+        call.onEnded?(call.id(1), false)
+        XCTAssertEqual(player.closes, 2)
+    }
+
+    func testRepliesDoNotReopenThePlayerAndRouteChangeKeepsTheCall() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await startReply()
+        player.onStarted?()
+        player.routeChange()
+        try await waitUntil("listening") { self.session.state == .recording }
+        XCTAssertEqual(player.opens, 1)
+        XCTAssertEqual(player.closes, 0)
+        XCTAssertTrue(session.isConversationActive)
+    }
+
+    func testPlayerOpenFailureEndsTheCallAsFailed() async {
+        makeSession()
+        await connect()
+        player.failOpen = true
+        await session.startConversation()
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(call.ends, [FakeCall.End(id: call.id(0), failed: true)])
+        XCTAssertEqual(player.closes, 1)
+    }
+
     func testExplicitStartRequestsOneCall() async throws {
         makeSession()
         session.serverURL = "ws://localhost:8080/conversation"
@@ -1958,6 +1997,14 @@ private final class FakeTimer: CaptureTimer {
 
 @MainActor
 private final class FakePlayer: ConversationPlayer {
+    var opens = 0
+    var closes = 0
+    var failOpen = false
+    func open() throws {
+        opens += 1
+        if failOpen { throw ResponseError.invalid }
+    }
+    func close() { closes += 1 }
     var stops = 0
     var begins = 0
     var enqueues = 0
