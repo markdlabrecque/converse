@@ -24,6 +24,12 @@ final class AppleSpeechCapture: SpeechCapture {
         case fail
     }
 
+    nonisolated static let voiceActivityThresholdDBFS: Float = -40
+
+    nonisolated static func isVoiceActivity(_ buffer: AVAudioPCMBuffer) -> Bool {
+        false
+    }
+
     nonisolated static func tapFormat(reported: AVAudioFormat, hardware: AVAudioFormat) -> TapFormatDecision {
         guard hardware.sampleRate > 0, hardware.channelCount > 0 else { return .fail }
         guard reported.sampleRate == hardware.sampleRate,
@@ -51,7 +57,7 @@ final class AppleSpeechCapture: SpeechCapture {
         self.waitForActivation = waitForActivation
     }
 
-    func start(onSpeech: @escaping () -> Void, onFailure: @escaping () -> Void) async throws {
+    func start(onSpeech: @escaping () -> Void, onVoiceActivity: @escaping () -> Void, onFailure: @escaping () -> Void) async throws {
         cancel()
         let id = operation
         let isCurrent: @MainActor () -> Bool = { self.operation == id }

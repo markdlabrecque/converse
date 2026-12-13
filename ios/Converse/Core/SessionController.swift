@@ -38,8 +38,10 @@ public protocol SpeechCapture: AnyObject {
     /// Requests microphone access, prepares the on-device speech model, and
     /// starts capture. `onSpeech` is called whenever the transcript changes
     /// (the controller derives silence from it). `onFailure` is called if
-    /// recognition ends before `finish()`. Never log recognized text.
-    func start(onSpeech: @escaping () -> Void, onFailure: @escaping () -> Void) async throws
+    /// recognition ends before `finish()`. `onVoiceActivity` reports that the
+    /// microphone level is above a fixed threshold. It carries no words and no
+    /// audio. Never log recognized text.
+    func start(onSpeech: @escaping () -> Void, onVoiceActivity: @escaping () -> Void, onFailure: @escaping () -> Void) async throws
     /// Ends audio input and waits for the recognizer's final result.
     func finish() async throws -> String
     func cancel()
@@ -519,6 +521,7 @@ public final class SessionController: ObservableObject {
                 } else if self.captureID == id {
                     self.speechDetected(capture: id)
                 }
+            }, onVoiceActivity: {
             }, onFailure: { [weak self] in
                 guard let self, self.captureID == id else { return }
                 self.captureFailed(nil)
@@ -640,6 +643,7 @@ public final class SessionController: ObservableObject {
             try await recognition.start(onSpeech: { [weak self] in
                 guard let self, self.captureID == id else { return }
                 self.speechDetected(capture: id)
+            }, onVoiceActivity: {
             }, onFailure: { [weak self] in
                 guard let self, self.captureID == id else { return }
                 self.captureFailed(nil)
