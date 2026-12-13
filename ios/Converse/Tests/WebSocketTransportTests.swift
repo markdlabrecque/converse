@@ -20,7 +20,7 @@ final class WebSocketTransportTests: XCTestCase {
                                            recognition: speech, timer: timer, silenceTimer: TransportTestTimer(),
                                            player: TransportTestPlayer(), call: FakeCall(),
                                            retryTimer: DeadlineTimer(), windowTimer: DeadlineTimer(), connectTimer: DeadlineTimer(),
-                                           speaker: FakeSpeaker())
+                                           speaker: FakeSpeaker(), tones: FakeTones())
         controller.serverURL = url.absoluteString
         await controller.connect()
         XCTAssertEqual(controller.state, .ready)
@@ -123,7 +123,7 @@ final class WebSocketTransportTests: XCTestCase {
         let controller = SessionController(defaults: defaults, transport: transport, recognition: speech,
             timer: TransportTestTimer(), silenceTimer: TransportTestTimer(), player: player, call: FakeCall(),
                                            retryTimer: DeadlineTimer(), windowTimer: DeadlineTimer(), connectTimer: DeadlineTimer(),
-                                           speaker: FakeSpeaker())
+                                           speaker: FakeSpeaker(), tones: FakeTones())
         defer { controller.disconnect() }
         speech.isReplyPlaying = { controller.state == .playing }
         controller.serverURL = url.absoluteString
@@ -420,6 +420,8 @@ private final class TransportTestTimer: CaptureTimer {
 
 @MainActor
 private final class TransportTestPlayer: ConversationPlayer {
+    func open() throws {}
+    func close() {}
     func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
                      onRouteChange: @escaping () -> Void) throws {}
     func enqueue(pcm: Data) throws {}
@@ -429,6 +431,8 @@ private final class TransportTestPlayer: ConversationPlayer {
 
 @MainActor
 private final class GatedTransportPlayer: ConversationPlayer {
+    func open() throws {}
+    func close() {}
     var buffers: [Data] = []
     var pending: CheckedContinuation<Void, Error>?
     var onEOF: (() -> Void)?

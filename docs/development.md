@@ -211,6 +211,27 @@ The silence countdown also restarts on microphone voice activity (at or above -4
 | --- | --- | --- |
 | Speak one long, continuous sentence with no pause for 30 s or more | It is never cut mid-word and is submitted whole about 4.0 s after you stop | Pending |
 
+### Listening tones checklist (#138)
+
+Converse plays a short submit tone when a turn is submitted and a different barge-in tone when your speech interrupts a reply ([#138](https://github.com/markdlabrecque/converse/issues/138)). Both are synthesized in code and play on the call's one audio engine. The rows below need a physical iPhone. Only the owner changes a result.
+
+| Check | Expected outcome | Result |
+| --- | --- | --- |
+| Submit tone heard on a silence submit | A short two-note rising tone plays when the turn is submitted | Pending |
+| Barge-in tone heard on barge-in | A short low tone plays when you interrupt a reply, and the next utterance has no stray word from it | Pending |
+| Both tones over Bluetooth | Both tones are heard on Bluetooth headphones | Pending |
+| Both tones over CarPlay | Both tones are heard through CarPlay | Pending |
+| No tone while muted | Nothing plays while muted | Pending |
+| No Bluetooth delay or dropout | Playing a tone causes no delay or dropout over Bluetooth | Pending |
+
+### Bluetooth reply start (#136)
+
+The call now keeps one playback engine for its whole length, so a reply does not rebuild the audio engine ([#136](https://github.com/markdlabrecque/converse/issues/136)). The row below needs a physical iPhone with a Bluetooth headset. Only the owner changes a row from Pending.
+
+| Check | Expected outcome | Result |
+| --- | --- | --- |
+| On a Bluetooth headset, hold a conversation of several replies | There is no noticeable gap before replies and the screen does not freeze when a reply starts | Pending |
+
 ## CarPlay
 
 Converse has a CarPlay voice-based conversation scene ([#119](https://github.com/markdlabrecque/converse/issues/119)); see the [README's CarPlay section](../ios/Converse/README.md#carplay). The coding agent ran the rows it could in CarPlay Simulator on December 11, 2026; rows that need speech, the lock screen or a car stay Pending until the owner records a result.

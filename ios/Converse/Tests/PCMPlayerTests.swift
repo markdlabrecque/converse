@@ -16,6 +16,33 @@ final class PCMPlayerTests: XCTestCase {
                        [-1, Float(32767) / 32768, 0, 0.5, -0.5, Float(1) / 32768])
     }
 
+    func testBeginStreamWithoutOpenCallThrowsAndCreatesNoEngine() {
+        let player = PCMPlayer()
+        XCTAssertThrowsError(try player.beginStream(onStarted: {}, onFailure: {}, onRouteChange: {}))
+        XCTAssertEqual(player.enginesCreated, 0)
+    }
+
+    func testToneWithNoCallEngineDoesNothing() {
+        let player = PCMPlayer()
+        player.play(.submitted)
+        player.play(.bargeIn)
+        XCTAssertEqual(player.enginesCreated, 0)
+    }
+
+    func testTonesAreShortAndQuiet() throws {
+        for tone in [ListeningTone.submitted, .bargeIn] {
+            let buffer = try XCTUnwrap(PCMPlayer.makeToneBuffer(tone))
+            XCTAssertEqual(buffer.format.sampleRate, 24000)
+            XCTAssertLessThan(Double(buffer.frameLength) / 24000, 0.25)
+            let samples = try XCTUnwrap(buffer.floatChannelData?[0])
+            let peak = (0..<Int(buffer.frameLength)).map { abs(samples[$0]) }.max() ?? 0
+            XCTAssertGreaterThan(peak, 0.1)
+            XCTAssertLessThanOrEqual(peak, 0.3)
+            XCTAssertEqual(samples[0], 0)
+            XCTAssertEqual(samples[Int(buffer.frameLength) - 1], 0, accuracy: 0.01)
+        }
+    }
+
     func testInvalidPCMIsRejectedBeforeStartingAudioHardware() async {
         for pcm in [Data(), Data([0]), Data(repeating: 0, count: 8 * 1024 * 1024 + 2)] {
             XCTAssertThrowsError(try PCMPlayer.makeBuffer(pcm: pcm))
@@ -32,10 +59,63 @@ final class PCMPlayerRuntimeTests: XCTestCase {
                           "Set CONVERSE_TEST_AUDIO_ENGINE=1 to exercise the actual audio engine")
     }
 
+    func testOneEngineServesTwoRepliesAndARouteChangeBetweenThem() async throws {
+        try requireRuntime()
+        let player = PCMPlayer()
+        try player.open()
+        defer { player.close() }
+        XCTAssertEqual(player.enginesCreated, 1)
+        for reply in 0..<2 {
+            try player.beginStream(onStarted: {}, onFailure: {}, onRouteChange: {})
+            try player.enqueue(pcm: Data(count: 2))
+            try await player.endStream()
+            if reply == 0 { player.simulateConfigurationChange() }
+        }
+        XCTAssertEqual(player.enginesCreated, 1, "Replies reuse the call's engine")
+        try player.open()
+        XCTAssertEqual(player.enginesCreated, 1)
+        player.close()
+        XCTAssertThrowsError(try player.beginStream(onStarted: {}, onFailure: {}, onRouteChange: {}))
+    }
+
+    func testRouteChangeDuringReplyDropsItAndKeepsEngine() async throws {
+        try requireRuntime()
+        let player = PCMPlayer()
+        try player.open()
+        defer { player.close() }
+        var routed = 0
+        try player.beginStream(onStarted: {}, onFailure: {}, onRouteChange: { routed += 1 })
+        try player.enqueue(pcm: Data(count: 48_000 * 5))
+        player.simulateConfigurationChange()
+        XCTAssertEqual(routed, 1)
+        XCTAssertThrowsError(try player.enqueue(pcm: Data(count: 2)))
+        try player.beginStream(onStarted: {}, onFailure: {}, onRouteChange: {})
+        XCTAssertEqual(player.enginesCreated, 1)
+    }
+
+    func testPlayingAToneDoesNotChangeTheReplyStream() async throws {
+        try requireRuntime()
+        let player = PCMPlayer()
+        try player.open()
+        defer { player.close() }
+        var routed = 0
+        var failures = 0
+        try player.beginStream(onStarted: {}, onFailure: { failures += 1 }, onRouteChange: { routed += 1 })
+        try player.enqueue(pcm: Data(count: 2))
+        player.play(.bargeIn)
+        player.play(.submitted)
+        try player.enqueue(pcm: Data(count: 2))
+        XCTAssertEqual(player.enginesCreated, 1)
+        XCTAssertEqual(failures, 0)
+        XCTAssertEqual(routed, 0)
+    }
+
     func testActualEngineDrainsThresholdAndShortEOF() async throws {
         try requireRuntime()
         for bytes in [9_600, 2] {
             let player = PCMPlayer()
+            try player.open()
+            defer { player.close() }
             var starts = 0
             var failures = 0
             try player.beginStream(onStarted: { starts += 1 }, onFailure: { failures += 1 }, onRouteChange: {})
@@ -58,7 +138,8 @@ final class PCMPlayerRuntimeTests: XCTestCase {
     func testActualEngineStopCancelsPendingDrainAndCanRestart() async throws {
         try requireRuntime()
         let player = PCMPlayer()
-        defer { player.stop() }
+        try player.open()
+        defer { player.close() }
         var starts = 0
         var failures = 0
         try player.beginStream(onStarted: { starts += 1 }, onFailure: { failures += 1 }, onRouteChange: {})
@@ -99,7 +180,8 @@ final class PCMPlayerRuntimeTests: XCTestCase {
     func testActualAdapterHandlesInjectedSessionInterruptionBeforeEOF() async throws {
         try requireRuntime()
         let player = PCMPlayer()
-        defer { player.stop() }
+        try player.open()
+        defer { player.close() }
         var starts = 0
         let failed = expectation(description: "actual notification observer fails the stream")
         try player.beginStream(onStarted: { starts += 1 }, onFailure: { failed.fulfill() }, onRouteChange: {})

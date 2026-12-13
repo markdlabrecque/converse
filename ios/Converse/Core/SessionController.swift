@@ -77,9 +77,14 @@ public protocol CaptureTimer: AnyObject {
 /// `beginStream(onStarted:onFailure:onRouteChange:)` once, `enqueue(pcm:)` for each chunk, then `endStream()`, which returns only
 /// after every enqueued chunk has played. `beginStream` and `enqueue` throw if playback cannot
 /// run or has been interrupted. `stop()` discards queued audio and makes a pending
-/// `endStream()` throw `CancellationError`.
+/// `endStream()` throw `CancellationError`. The player owns one engine per call: `open()` when the
+/// call starts, `close()` when it ends; replies in between reuse it.
 @MainActor
 public protocol ConversationPlayer: AnyObject {
+    /// Creates and starts the call's playback engine. Throws if it cannot start.
+    func open() throws
+    /// Stops any reply and tears the call's engine down.
+    func close()
     /// Start means the node started, not first enqueue. Failure is delivered even before EOF.
     /// `onRouteChange`: the audio route changed (headphones or Bluetooth on or off). The stream
     /// is over and the player is stopped; the conversation continues with the next reply.
@@ -87,6 +92,7 @@ public protocol ConversationPlayer: AnyObject {
                      onRouteChange: @escaping () -> Void) throws
     func enqueue(pcm: Data) throws
     func endStream() async throws
+    /// Stops the reply and clears the stream. The call's engine keeps running.
     func stop()
 }
 
@@ -118,6 +124,15 @@ public enum FixedPhrase: String {
 public protocol PhraseSpeaker: AnyObject {
     func speak(_ phrase: FixedPhrase, completion: @escaping @MainActor () -> Void)
     func stop()
+}
+
+/// The two short listening tones. They are fixed, never logged and never sent to the server.
+public enum ListeningTone: Hashable { case submitted, bargeIn }
+
+/// Plays a listening tone. Playing never blocks and a failure never ends the call.
+@MainActor
+public protocol TonePlayer: AnyObject {
+    func play(_ tone: ListeningTone)
 }
 
 @MainActor
@@ -191,6 +206,7 @@ public final class SessionController: ObservableObject {
     private let windowTimer: CaptureTimer
     private let connectTimer: CaptureTimer
     private let speaker: PhraseSpeaker
+    private let tones: TonePlayer
     private let logLine: (LogLevel, String) -> Void
     private let now: () -> Date
     /// When the current reconnect window began, and the numbered attempt in flight.
@@ -226,6 +242,7 @@ public final class SessionController: ObservableObject {
                 player: ConversationPlayer, call: ConversationCall,
                 retryTimer: CaptureTimer, windowTimer: CaptureTimer, connectTimer: CaptureTimer,
                 speaker: PhraseSpeaker,
+                tones: TonePlayer,
                 log: @escaping (LogLevel, String) -> Void = { _, _ in },
                 now: @escaping () -> Date = Date.init) {
         self.defaults = defaults
@@ -239,6 +256,7 @@ public final class SessionController: ObservableObject {
         self.windowTimer = windowTimer
         self.connectTimer = connectTimer
         self.speaker = speaker
+        self.tones = tones
         self.logLine = log
         self.now = now
         serverURL = defaults.string(forKey: Self.urlDefaultsKey) ?? Self.exampleURL
@@ -466,6 +484,15 @@ public final class SessionController: ObservableObject {
             endCall(failed: true)
             return
         }
+        do {
+            try player.open()
+        } catch {
+            let failure = error as NSError
+            log("Playback did not start: \(failure.domain) code \(failure.code)")
+            self.error = .callRefused
+            endCall(failed: true)
+            return
+        }
         isConversationActive = true
         conversationStartedAt = Date()
         await resumeListeningIfActive()
@@ -476,12 +503,14 @@ public final class SessionController: ObservableObject {
         guard let id = callID else { return }
         callID = nil
         isMuted = false
+        player.close()
         call.end(id: id, failed: failed)
     }
 
     /// iOS ended the call (the user, another call, or the system).
     private func callEnded(inBackground: Bool) {
         cancelOverlapCapture()
+        if callID != nil { player.close() }
         callID = nil
         isMuted = false
         if inBackground { disconnect() } else { endConversation() }
@@ -559,6 +588,7 @@ public final class SessionController: ObservableObject {
             pending?.cancel()
             player.stop()
         }
+        tones.play(.bargeIn)
         state = .recording
         isFinalizing = false
         isPreparing = false
@@ -777,6 +807,7 @@ public final class SessionController: ObservableObject {
             await resumeListeningIfActive()
             return
         }
+        tones.play(.submitted)
         // An interrupted reply is still arriving: the server would close the socket on a new turn.
         if let current = reply, current.interrupted, !current.networkFinished {
             heldText = text

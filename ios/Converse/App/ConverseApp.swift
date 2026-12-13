@@ -9,10 +9,11 @@ struct ConverseApp: App {
     // Register for backgrounding before either the view or a cold App Intent can use the session.
     private static let runtime: (session: SessionController, call: CallKitCall, backgroundObserver: NotificationCenter.ObservationToken) = {
         let call = CallKitCall()
+        let player = PCMPlayer()
         let session = SessionController(
             transport: WebSocketTransport(), recognition: AppleSpeechCapture(waitForActivation: waitForCapture),
-            timer: DeadlineTimer(), silenceTimer: DeadlineTimer(), player: PCMPlayer(), call: call,
-            retryTimer: DeadlineTimer(), windowTimer: DeadlineTimer(), connectTimer: DeadlineTimer(), speaker: SystemPhraseSpeaker(),
+            timer: DeadlineTimer(), silenceTimer: DeadlineTimer(), player: player, call: call,
+            retryTimer: DeadlineTimer(), windowTimer: DeadlineTimer(), connectTimer: DeadlineTimer(), speaker: SystemPhraseSpeaker(), tones: player,
             log: { level, message in
                 let logger = Logger(subsystem: "com.markdlabrecque.converse", category: "session")
                 switch level {
