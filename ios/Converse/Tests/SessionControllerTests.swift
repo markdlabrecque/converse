@@ -753,6 +753,7 @@ final class SessionControllerTests: XCTestCase {
     func testVoiceActivityRestartsOnlyWithinWindowOfLastTranscriptChange() async {
         makeSession()
         await connect()
+        speech.text = "secret words"
         await session.startConversation()
         XCTAssertEqual(SessionController.voiceActivityWindowSeconds, 10)
         speech.onSpeech?()
@@ -766,6 +767,12 @@ final class SessionControllerTests: XCTestCase {
         speech.onVoiceActivity?()
         XCTAssertEqual(silence.schedules, 2)
         XCTAssertNotNil(silence.action, "The last countdown is still pending and submits")
+        let sent = expectation(description: "Silence sends a frame")
+        transport.onSend = { sent.fulfill() }
+        silence.fire()
+        await fulfillment(of: [sent], timeout: 2)
+        let submitted = notices.filter { $0.hasPrefix("Capture submitted") }
+        XCTAssertEqual(submitted, ["Capture submitted: silence, 12 UTF-8 bytes, 1 voice-activity restarts"])
         session.disconnect()
     }
 
