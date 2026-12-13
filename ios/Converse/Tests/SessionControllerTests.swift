@@ -713,6 +713,69 @@ final class SessionControllerTests: XCTestCase {
         session.disconnect()
     }
 
+    func testVoiceActivityAfterSpeechRestartsCountdownWithoutTranscriptChange() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.onSpeech?()
+        XCTAssertEqual(silence.schedules, 1)
+        speech.onVoiceActivity?()
+        XCTAssertEqual(silence.schedules, 2)
+        XCTAssertEqual(silence.seconds, SessionController.silenceSeconds)
+        XCTAssertNotNil(silence.action)
+        session.disconnect()
+    }
+
+    func testVoiceActivityBeforeSpeechSchedulesNoCountdown() async {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.onVoiceActivity?()
+        XCTAssertEqual(silence.schedules, 0)
+        XCTAssertNil(silence.action)
+        session.disconnect()
+    }
+
+    func testVoiceActivityDuringReplyDoesNotInterrupt() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await startReply()
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        let stops = player.stops
+        speech.onVoiceActivity?()
+        XCTAssertEqual(session.state, .playing)
+        XCTAssertEqual(player.stops, stops)
+        XCTAssertEqual(silence.schedules, 0)
+    }
+
+    func testVoiceActivityRestartsOnlyWithinWindowOfLastTranscriptChange() async {
+        makeSession()
+        await connect()
+        speech.text = "secret words"
+        await session.startConversation()
+        XCTAssertEqual(SessionController.voiceActivityWindowSeconds, 10)
+        speech.onSpeech?()
+        clock = clock.addingTimeInterval(9.9)
+        speech.onVoiceActivity?()
+        XCTAssertEqual(silence.schedules, 2)
+        clock = clock.addingTimeInterval(0.1)
+        speech.onVoiceActivity?()
+        XCTAssertEqual(silence.schedules, 2, "10 s past the last word no longer restarts")
+        clock = clock.addingTimeInterval(5)
+        speech.onVoiceActivity?()
+        XCTAssertEqual(silence.schedules, 2)
+        XCTAssertNotNil(silence.action, "The last countdown is still pending and submits")
+        let sent = expectation(description: "Silence sends a frame")
+        transport.onSend = { sent.fulfill() }
+        silence.fire()
+        await fulfillment(of: [sent], timeout: 2)
+        let submitted = notices.filter { $0.hasPrefix("Capture submitted") }
+        XCTAssertEqual(submitted, ["Capture submitted: silence, 12 UTF-8 bytes, 1 voice-activity restarts"])
+        session.disconnect()
+    }
+
     func testSilenceSubmitLogsOneContentFreeNotice() async {
         makeSession()
         await connect()
@@ -724,7 +787,7 @@ final class SessionControllerTests: XCTestCase {
         silence.fire()
         await fulfillment(of: [sent], timeout: 2)
         let submitted = notices.filter { $0.hasPrefix("Capture submitted") }
-        XCTAssertEqual(submitted, ["Capture submitted: silence, 12 UTF-8 bytes"])
+        XCTAssertEqual(submitted, ["Capture submitted: silence, 12 UTF-8 bytes, 0 voice-activity restarts"])
         XCTAssertTrue((notices + logs).allSatisfy { !$0.contains("secret") })
         session.disconnect()
     }
@@ -739,7 +802,7 @@ final class SessionControllerTests: XCTestCase {
         timer.fire()
         await fulfillment(of: [sent], timeout: 2)
         let submitted = notices.filter { $0.hasPrefix("Capture submitted") }
-        XCTAssertEqual(submitted, ["Capture submitted: capture limit, 12 UTF-8 bytes"])
+        XCTAssertEqual(submitted, ["Capture submitted: capture limit, 12 UTF-8 bytes, 0 voice-activity restarts"])
         XCTAssertTrue((notices + logs).allSatisfy { !$0.contains("secret") })
         session.disconnect()
     }
@@ -1843,9 +1906,11 @@ private final class FakeSpeech: SpeechCapture {
     var pendingStart: CheckedContinuation<Void, Never>?
     var pendingFinish: CheckedContinuation<String, Never>?
     var onSpeech: (() -> Void)?
-    func start(onSpeech: @escaping () -> Void, onFailure: @escaping () -> Void) async throws {
+    var onVoiceActivity: (() -> Void)?
+    func start(onSpeech: @escaping () -> Void, onVoiceActivity: @escaping () -> Void, onFailure: @escaping () -> Void) async throws {
         starts += 1
         self.onSpeech = onSpeech
+        self.onVoiceActivity = onVoiceActivity
         self.onFailure = onFailure
         if let startError { throw startError }
         guard !Task.isCancelled else { throw CancellationError() }
