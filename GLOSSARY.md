@@ -40,6 +40,22 @@ _Avoid_: Turn when referring only to the user's contribution
 The agent's answer to a submitted utterance. Its text and spoken rendering are two forms of the same reply, not separate turns.
 _Avoid_: Response when referring to the domain answer rather than a transport response
 
+**Announcement**:
+News spoken during a conversation without a preceding utterance, such as finished work. It is not a turn and not a reply to one.
+_Avoid_: Notification, push when referring to what is spoken in the conversation
+
+**Headline**:
+The one short line that opens an announcement. The announcement's full result is spoken only when the user asks.
+_Avoid_: Status when referring to finished work
+
+**Status**:
+A short line saying what the agent is doing while a turn is still waiting.
+_Avoid_: Headline, progress report
+
+**Outside source**:
+Something other than the agent, such as CI, monitoring or a calendar, that the owner wires up to announce news. Its text is untrusted.
+_Avoid_: Agent
+
 ### Text and context
 
 **Transcript**:
@@ -51,5 +67,5 @@ The recognizer's committed text for an utterance, as distinct from provisional r
 _Avoid_: Partial transcript, live transcript when referring to the submitted text
 
 **Conversation history**:
-The retained user and agent messages that provide context for later replies. It belongs to the phone and outlives sessions.
+The retained user and agent messages, and what was announced, that provide context for later replies. It belongs to the phone and outlives sessions.
 _Avoid_: Transcript, audio history, conversation recording
