@@ -157,18 +157,19 @@ final class HistoryTests: XCTestCase {
 
     func testHistoryContinuesAcrossConnectionsAndRestart() async throws {
         let directory = try temporaryHistoryDirectory()
+        let store = HistoryStore(config: .init(directory: directory))
         let agent = RecordingAgent()
-        try await withServer(agent: agent, history: HistoryStore(config: .init(directory: directory))) { url in
+        try await withServer(agent: agent, history: store) { url in
             for word in ["one", "two"] {
                 let socket = try await TestWebSocket.connect(to: url)
-                try await self.turn(socket, word)
+                try await self.turn(socket, word, store)
                 socket.cancel(with: .normalClosure, reason: nil)
             }
         }
-        // A fresh store reading the same directory, as after a restart.
-        try await withServer(agent: agent, history: HistoryStore(config: .init(directory: directory))) { url in
+        let restarted = HistoryStore(config: .init(directory: directory))
+        try await withServer(agent: agent, history: restarted) { url in
             let socket = try await TestWebSocket.connect(to: url)
-            try await self.turn(socket, "three")
+            try await self.turn(socket, "three", restarted)
         }
         XCTAssertEqual(agent.seen[1].map(\.content), ["one", "reply 1", "two"])
         XCTAssertEqual(agent.seen[2].map(\.content), ["one", "reply 1", "two", "reply 2", "three"])
@@ -239,7 +240,7 @@ final class HistoryTests: XCTestCase {
             } catch {
                 XCTAssertEqual(first.closeCode, .normalClosure)
             }
-            try await self.turn(second, "fresh")
+            try await self.turn(second, "fresh", store)
         }
         XCTAssertEqual(agent.seen[1].map(\.content), ["fresh"], "The interrupted turn was not stored")
         XCTAssertEqual(try store.load(phone: testPhone).map(\.content), ["fresh", "reply 2"])
@@ -250,9 +251,9 @@ final class HistoryTests: XCTestCase {
         let agent = RecordingAgent()
         try await withServer(agent: agent, history: store) { url in
             let socket = try await TestWebSocket.connect(to: url)
-            try await self.turn(socket, "one")
+            try await self.turn(socket, "one", store)
             XCTAssertEqual(ConverseServer.deleteHistory(environment: ["CONVERSE_HISTORY_DIR": store.directory.path]), 0)
-            try await self.turn(socket, "two")
+            try await self.turn(socket, "two", store)
         }
         XCTAssertEqual(agent.seen[1].map(\.content), ["two"])
     }
@@ -273,8 +274,8 @@ final class HistoryTests: XCTestCase {
         let logs = LogRecorder()
         try await withServer(agent: RecordingAgent(), history: store, logger: logs) { url in
             let socket = try await TestWebSocket.connect(to: url)
-            try await self.turn(socket, "zebra")
-            try await self.turn(socket, "giraffe")
+            try await self.turn(socket, "zebra", store)
+            try await self.turn(socket, "giraffe", store)
         }
         let started = logs.entries.filter { $0.message == "Turn started" }
         XCTAssertEqual(started.map { $0.metadata["historyMessages"] }, ["0", "2"])
@@ -300,12 +301,17 @@ final class HistoryTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
     }
 
-    /// One whole turn: agent.sentence, then audio, then agent.done.
-    private func turn(_ socket: TestWebSocket, _ text: String) async throws {
+    /// One whole turn: agent.sentence, then audio, then agent.done, then the heard report.
+    /// Returns once `store` holds the turn.
+    private func turn(_ socket: TestWebSocket, _ text: String, _ store: HistoryStore) async throws {
+        let before = try store.load(phone: testPhone).count
         try await socket.send(.string(Self.userText(text)))
         let text = try await frame(socket)
         XCTAssertEqual(text["type"] as? String, "agent.sentence")
-        while try await frame(socket)["type"] as? String != "agent.done" {}
+        var done = try await frame(socket)
+        while done["type"] as? String != "agent.done" { done = try await frame(socket) }
+        try await socket.send(.string(heardFrame(try XCTUnwrap(done["sentences"] as? Int))))
+        try await waitUntil { (try? store.load(phone: testPhone).count) == before + 2 }
     }
 
     private func expectHistoryFull(_ socket: TestWebSocket) async throws {

@@ -96,8 +96,13 @@ final class StreamingReplyTests: XCTestCase {
     func testAgentFailureAfterAudioSendsAgentFailed() async throws {
         try await withServer(agent: { _ in ScriptedAgent(pieces: ["One.\n", "Tw"], fails: true) }) { wire in
             try await wire.send(Self.hi)
-            let types = await Self.types(wire)
+            var types: [String] = []
+            while types.last != "agent.failed" { types.append(try await wire.next()["type"] as? String ?? "?") }
             XCTAssertEqual(types, ["agent.sentence", "agent.audio", "agent.failed"])
+            // The connection closes once the phone has said how much it heard.
+            try await wire.heard(1)
+            let rest = await Self.types(wire)
+            XCTAssertEqual(rest, [])
             XCTAssertEqual(wire.closeCode, .unexpectedServerError)
         }
     }
@@ -129,6 +134,8 @@ final class StreamingReplyTests: XCTestCase {
             XCTAssertEqual(frames.filter { $0["type"] as? String == "agent.sentence" }.compactMap { $0["text"] as? String },
                            ["Setup", "See the docs or link.", "Run make.", "code omitted", "table omitted", "Done"])
             XCTAssertEqual(frames.last?["sentences"] as? Int, 6)
+            try await wire.heard(6)
+            _ = try await self.history(history, reaching: 2)
         }
         XCTAssertEqual(try history.load(phone: testPhone), [
             ChatMessage(role: .user, content: "hi"), ChatMessage(role: .assistant, content: pieces.joined()),
@@ -146,6 +153,8 @@ final class StreamingReplyTests: XCTestCase {
             XCTAssertEqual(audio["type"] as? String, "agent.audio")
             let done = try await wire.next()
             XCTAssertEqual(done as NSDictionary, ["type": "agent.done", "sentences": 1, "chunks": 1])
+            try await wire.heard(1)
+            _ = try await self.history(history, reaching: 2)
         }
         XCTAssertEqual(try history.load(phone: testPhone).last, ChatMessage(role: .assistant, content: reply))
     }

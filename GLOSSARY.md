@@ -54,6 +54,14 @@ _Avoid_: Headline, progress report
 
 ### Text and context
 
+**Heard report**:
+The phone's one message per turn (`user.heard`) saying how many of the reply's sentences it played.
+_Avoid_: Acknowledgement, playback receipt
+
+**Cut off**:
+A reply the user heard only in part. History keeps the heard sentences and marks them `[cut off]`.
+_Avoid_: Truncated, cancelled reply
+
 **Transcript**:
 The text recognized from a user utterance, whether provisional or finalized. It is not a record of both sides of a conversation.
 _Avoid_: Conversation history, recording
