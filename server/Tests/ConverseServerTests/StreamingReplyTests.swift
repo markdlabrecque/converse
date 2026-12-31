@@ -118,6 +118,38 @@ final class StreamingReplyTests: XCTestCase {
         }
     }
 
+    func testSpokenTextIsCleanedWhileHistoryKeepsTheReplyAsWritten() async throws {
+        let pieces = ["## Setup\nSee [the docs](https://exa", "mple.com) or https://example.org. Run `make`.\n",
+                      "```sh\nmake all\n```\n| a | b |\n|---|", "---|\n- **Done**"]
+        let history = try temporaryHistory()
+        try await withServer(history: history, agent: { _ in ScriptedAgent(pieces: pieces) }) { wire in
+            try await wire.send(Self.hi)
+            var frames: [[String: Any]] = []
+            while frames.last?["type"] as? String != "agent.done" { frames.append(try await wire.next()) }
+            XCTAssertEqual(frames.filter { $0["type"] as? String == "agent.sentence" }.compactMap { $0["text"] as? String },
+                           ["Setup", "See the docs or link.", "Run make.", "code omitted", "table omitted", "Done"])
+            XCTAssertEqual(frames.last?["sentences"] as? Int, 6)
+        }
+        XCTAssertEqual(try history.load(phone: testPhone), [
+            ChatMessage(role: .user, content: "hi"), ChatMessage(role: .assistant, content: pieces.joined()),
+        ])
+    }
+
+    func testCodeOnlyReplyIsSpokenAsCodeOmittedAndStored() async throws {
+        let reply = "```\nprint(1)\n```"
+        let history = try temporaryHistory()
+        try await withServer(history: history, agent: { _ in ScriptedAgent(pieces: [reply]) }) { wire in
+            try await wire.send(Self.hi)
+            let sentence = try await wire.next()
+            XCTAssertEqual(sentence as NSDictionary, ["type": "agent.sentence", "index": 0, "text": "code omitted"])
+            let audio = try await wire.next()
+            XCTAssertEqual(audio["type"] as? String, "agent.audio")
+            let done = try await wire.next()
+            XCTAssertEqual(done as NSDictionary, ["type": "agent.done", "sentences": 1, "chunks": 1])
+        }
+        XCTAssertEqual(try history.load(phone: testPhone).last, ChatMessage(role: .assistant, content: reply))
+    }
+
     // MARK: Helpers
 
     /// Every frame type until the connection closes.

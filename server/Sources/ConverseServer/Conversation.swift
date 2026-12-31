@@ -227,12 +227,20 @@ final class Conversation: @unchecked Sendable {
                     ])
                     var reply = ""
                     var splitter = SentenceSplitter()
+                    // Speech hears a cleaned copy of each sentence; history stores `reply` as written.
+                    var speech = SpeechText()
                     // Each sentence is spoken as soon as it is complete, before more of the reply is read.
                     try await agent.reply(to: stored + [ChatMessage(role: .user, content: userText)]) { piece in
                         reply += piece
-                        for sentence in splitter.push(piece) { try await speaker.speak(sentence) }
+                        for sentence in splitter.push(piece) {
+                            if let text = speech.clean(sentence) { try await speaker.speak(text) }
+                        }
                     }
-                    for sentence in splitter.finish() { try await speaker.speak(sentence) }
+                    for sentence in splitter.finish() {
+                        if let text = speech.clean(sentence) { try await speaker.speak(text) }
+                    }
+                    let rawHadText = !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    for text in speech.finish(rawHadText: rawHadText) { try await speaker.speak(text) }
                     try Task.checkCancellation()
                     let (sentences, chunks) = try await speaker.finish()
                     reply = reply.trimmingCharacters(in: .whitespacesAndNewlines)
