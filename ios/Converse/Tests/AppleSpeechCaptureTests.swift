@@ -44,7 +44,7 @@ final class AppleSpeechCaptureTests: XCTestCase {
                                            recognition: speech, timer: timer, silenceTimer: silence,
                                            player: SpeechTestPlayer(), call: FakeCall(),
                                            retryTimer: DeadlineTimer(), windowTimer: DeadlineTimer(), connectTimer: DeadlineTimer(),
-                                           speaker: FakeSpeaker())
+                                           speaker: FakeSpeaker(), tones: FakeTones())
         controller.serverURL = "ws://localhost:8080/conversation"
         await controller.connect()
         await controller.startConversation()
@@ -276,6 +276,8 @@ private final class SpeechTestTimer: CaptureTimer {
 
 @MainActor
 private final class SpeechTestPlayer: ConversationPlayer {
+    func open() throws {}
+    func close() {}
     func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
                      onRouteChange: @escaping () -> Void) throws {}
     func enqueue(pcm: Data) throws {}
