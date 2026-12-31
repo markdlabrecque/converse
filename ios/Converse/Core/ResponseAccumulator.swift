@@ -13,12 +13,15 @@ enum ResponseEvent: Equatable {
     /// Speech failed after some of the reply's audio was sent: the reply was cut short.
     case failed
     case historyFull
+    /// The server stopped the reply after the phone reported what it heard.
+    case cancelled
 }
 
 /// Validates the frames of a single response, in order. Holds counts only, never audio.
 /// Discarded on completion or disconnect.
 struct ResponseAccumulator {
-    private var sentences = 0
+    /// Sentences received so far. Audio always belongs to the last one.
+    private(set) var sentences = 0
     private var chunksInSentence = 0
     private var chunks = 0
     private var audioBytes = 0
@@ -26,6 +29,10 @@ struct ResponseAccumulator {
     /// `agent.done` arrived. Only one `history.full` may follow it.
     private(set) var finishedReply = false
     private var lateHistoryFull = false
+    /// The phone sent its heard report for this reply. Only then may `agent.cancelled` arrive.
+    private var reported = false
+
+    mutating func heardReported() { reported = true }
 
     mutating func consume(_ frame: URLSessionWebSocketTask.Message) throws -> ResponseEvent {
         guard !completed || (finishedReply && !lateHistoryFull), case .string(let text) = frame, text.utf8.count <= 32768 else {
@@ -76,6 +83,10 @@ struct ResponseAccumulator {
             guard chunks > 0, message.keys == ["type"] else { throw ResponseError.invalid }
             completed = true
             return .failed
+        case "agent.cancelled":
+            guard reported, message.keys == ["type"] else { throw ResponseError.invalid }
+            completed = true
+            return .cancelled
         default: throw ResponseError.invalid
         }
     }

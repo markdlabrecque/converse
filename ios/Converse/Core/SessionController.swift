@@ -74,7 +74,7 @@ public protocol CaptureTimer: AnyObject {
 }
 
 /// Plays 24 kHz mono signed 16-bit little-endian PCM as it arrives.
-/// `beginStream(onStarted:onFailure:onRouteChange:)` once, `enqueue(pcm:)` for each chunk, then `endStream()`, which returns only
+/// `beginStream(onStarted:onFailure:onRouteChange:)` once, `enqueue(pcm:sentence:)` for each chunk, then `endStream()`, which returns only
 /// after every enqueued chunk has played. `beginStream` and `enqueue` throw if playback cannot
 /// run or has been interrupted. `stop()` discards queued audio and makes a pending
 /// `endStream()` throw `CancellationError`.
@@ -85,7 +85,11 @@ public protocol ConversationPlayer: AnyObject {
     /// is over and the player is stopped; the conversation continues with the next reply.
     func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
                      onRouteChange: @escaping () -> Void) throws
-    func enqueue(pcm: Data) throws
+    /// `sentence` is the zero-based reply sentence the chunk speaks.
+    func enqueue(pcm: Data, sentence: Int) throws
+    /// Sentences of the current stream whose first chunk began playing. Kept after `stop()`
+    /// and the end of the stream; reset by `beginStream`.
+    var sentencesStarted: Int { get }
     func endStream() async throws
     func stop()
 }
@@ -217,12 +221,17 @@ public final class SessionController: ObservableObject {
         var playerBegun = false
         var networkFinished = false
         var playerDrained = false
-        /// The user spoke over it: its audio is dropped and nothing new is sent until it finishes arriving.
+        /// The user spoke over it (or the route changed): its audio is dropped and nothing new is sent
+        /// until `agent.cancelled` or `agent.done` ends it.
         var interrupted = false
+        /// `user.heard` was sent for it. It is sent once per turn.
+        var reported = false
     }
     private var reply: Reply?
-    /// A finalized transcript waiting for the interrupted reply's `agent.done`.
+    /// A finalized transcript waiting for the interrupted reply's `agent.cancelled` or `agent.done`.
     private var heldText: String?
+    /// The `user.heard` send in flight. The next `user.text` waits for it.
+    private var pendingHeard: Task<Void, Never>?
 
     public init(defaults: UserDefaults = .standard, transport: ConversationTransport,
                 recognition: SpeechCapture, timer: CaptureTimer, silenceTimer: CaptureTimer,
@@ -384,6 +393,7 @@ public final class SessionController: ObservableObject {
         transport.onDisconnect = nil
         overlapCaptureID = nil
         heldText = nil
+        pendingHeard = nil
         captureID = nil
         lastSpeechAt = nil
         voiceActivityRestarts = 0
@@ -553,6 +563,7 @@ public final class SessionController: ObservableObject {
         guard state == .playing, overlapCaptureID == id, let current = reply else { return }
         if historyFullPending { return historyFull() }
         overlapCaptureID = nil
+        reportHeard(heardCount())
         reply?.interrupted = true
         if current.networkFinished {
             // Nothing more will arrive.
@@ -578,6 +589,7 @@ public final class SessionController: ObservableObject {
         guard state == .waiting || state == .playing, let current = reply, !current.interrupted else { return }
         if historyFullPending { return historyFull() }
         log("Audio route changed during a reply")
+        reportHeard(heardCount())
         reply?.interrupted = true
         let pending = playback
         playback = nil
@@ -620,10 +632,10 @@ public final class SessionController: ObservableObject {
         recognition.cancel()
     }
 
-    /// Ends the conversation. Capture and playback are cancelled. The
-    /// connection stays open unless the server is still sending the reply (waiting, or
-    /// playing before `agent.done`): the protocol cannot cancel a turn, so that case
-    /// closes the connection.
+    /// Ends the conversation. Capture and playback are cancelled. The connection stays
+    /// open, and a reply that has fully arrived is reported as heard up to what played.
+    /// While the server is still sending the reply (waiting, or playing before `agent.done`),
+    /// ending closes the connection instead, with no report.
     public func endConversation() {
         endCall(failed: false)
         if state == .reconnecting {
@@ -647,6 +659,7 @@ public final class SessionController: ObservableObject {
         timer.cancel()
         silenceTimer.cancel()
         recognition.cancel()
+        if reply != nil, !historyFullPending { reportHeard(heardCount()) }
         clearReply()
         if state == .recording || state == .waiting || state == .playing { state = .ready }
     }
@@ -729,10 +742,12 @@ public final class SessionController: ObservableObject {
         silenceTimer.cancel()
         recognition.cancel()
         state = .ready
-        // A reply still arriving can't be cancelled: close the connection.
+        // A reply still arriving closes the connection. One that has arrived is reported
+        // like End conversation, so the open connection can take the next turn.
         if let reply, !reply.networkFinished {
             disconnect(failed: true)
         } else {
+            if reply != nil, !historyFullPending { reportHeard(heardCount()) }
             clearReply()
         }
     }
@@ -797,6 +812,12 @@ public final class SessionController: ObservableObject {
             let text: String
         }
         let connection = connectionID
+        // The heard report for the previous turn always goes first.
+        if let heard = pendingHeard {
+            pendingHeard = nil
+            await heard.value
+            guard connectionID == connection else { return }
+        }
         let pendingReply = Reply()
         do {
             let data = try JSONEncoder().encode(UserText(text: text))
@@ -871,7 +892,7 @@ public final class SessionController: ObservableObject {
                                 })
                             }
                             guard self.reply?.id == id else { return }
-                            try self.player.enqueue(pcm: pcm)
+                            try self.player.enqueue(pcm: pcm, sentence: self.response.sentences - 1)
                         } catch {
                             guard self.reply?.id == id else { return }
                             self.playbackFailed()
@@ -881,8 +902,23 @@ public final class SessionController: ObservableObject {
                         self.historyFull()
                         return
                     case .failed:
+                        if !reply.reported {
+                            // The server closes once it has the report: no Reconnecting.
+                            self.transport.onDisconnect = nil
+                            self.reportHeard(self.heardCount())
+                            let pending = self.playback
+                            self.playback = nil
+                            pending?.cancel()
+                            self.player.stop()
+                            await self.pendingHeard?.value
+                            guard self.connectionID == connection, self.reply?.id == id else { return }
+                        }
                         self.replyCutShort()
                         return
+                    case .cancelled:
+                        // Answers the heard report of an interrupted reply, like its `agent.done`.
+                        self.reply?.networkFinished = true
+                        await self.interruptedReplyFinished()
                     case .done:
                         if reply.interrupted {
                             self.reply?.networkFinished = true
@@ -944,6 +980,7 @@ public final class SessionController: ObservableObject {
         silenceTimer.cancel()
         recognition.cancel()
         heldText = nil
+        pendingHeard = nil
         clearReply()
         error = nil
         state = .reconnecting
@@ -1024,6 +1061,7 @@ public final class SessionController: ObservableObject {
         silenceTimer.cancel()
         recognition.cancel()
         heldText = nil
+        pendingHeard = nil
         clearReply()
         historyFullPending = false
         retryTimer.cancel()
@@ -1082,6 +1120,24 @@ public final class SessionController: ObservableObject {
         }
     }
 
+    /// Sentences of the current reply that started playing, for a reply stopped early.
+    private func heardCount() -> Int {
+        guard let reply, reply.playerBegun else { return 0 }
+        return min(player.sentencesStarted, response.sentences)
+    }
+
+    /// Sends `user.heard` once per turn. A send failure surfaces through the receive
+    /// or disconnect paths, like any other lost connection.
+    private func reportHeard(_ sentences: Int) {
+        guard let current = reply, !current.reported else { return }
+        reply?.reported = true
+        response.heardReported()
+        let frame = #"{"type":"user.heard","sentences":\#(sentences)}"#
+        pendingHeard = Task { @MainActor [transport] in
+            try? await transport.send(text: frame)
+        }
+    }
+
     /// Invalidate before stop/cancel, which may synchronously deliver callbacks.
     private func clearReply() {
         reply = nil
@@ -1117,8 +1173,13 @@ public final class SessionController: ObservableObject {
                 self.reply?.playerDrained = true
                 guard self.reply?.networkFinished == true, self.reply?.playerDrained == true else { return }
                 self.playback = nil
+                if self.historyFullPending {
+                    self.clearReply()
+                    return self.historyFull()
+                }
+                // Every sentence played.
+                self.reportHeard(self.response.sentences)
                 self.clearReply()
-                if self.historyFullPending { return self.historyFull() }
                 if let capture = self.overlapCaptureID, capture == self.captureID {
                     // The listening already running becomes the next turn, without a restart.
                     self.overlapCaptureID = nil
