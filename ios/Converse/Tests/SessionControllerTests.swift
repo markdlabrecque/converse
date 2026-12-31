@@ -1799,6 +1799,108 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(transport.disconnects, 0)
     }
 
+    // MARK: Agent status lines (CVS-151)
+
+    private func status(_ text: String) -> URLSessionWebSocketTask.Message {
+        .string(#"{"type":"agent.status","text":"\#(text)"}"#)
+    }
+
+    /// Submits a turn and delivers `frames` while it waits for the reply.
+    private func waitWithFrames(_ frames: [URLSessionWebSocketTask.Message]) async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .waiting)
+        transport.frames = frames
+        try await waitUntil("frames read") { self.transport.frames.isEmpty }
+        await settle()
+    }
+
+    func testStatusWhileWaitingIsSpokenOnceWithListening() async throws {
+        try await waitWithFrames([status("Reading the file")])
+        XCTAssertEqual(speaker.texts, ["Reading the file"])
+        try await waitUntil("status capture") { self.speech.starts == 2 }
+        let cancels = speech.cancels
+        speaker.finishSpeaking()
+        await settle()
+        XCTAssertEqual(speaker.texts, ["Reading the file"])
+        XCTAssertEqual(speech.cancels, cancels + 1, "Listening for the status stops with it")
+        XCTAssertEqual(session.state, .waiting)
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text"])
+        XCTAssertTrue(speaker.phrases.isEmpty)
+    }
+
+    func testNewerStatusReplacesAnUnspokenOne() async throws {
+        try await waitWithFrames([status("One"), status("Two"), status("Three")])
+        XCTAssertEqual(speaker.texts, ["One"])
+        speaker.finishSpeaking()
+        XCTAssertEqual(speaker.texts, ["One", "Three"])
+        speaker.finishSpeaking()
+        await settle()
+        XCTAssertEqual(speaker.texts, ["One", "Three"])
+    }
+
+    func testNoStatusIsSpokenWhileMutedAndMutingStopsOne() async throws {
+        try await waitWithFrames([status("One"), status("Two")])
+        call.setMuted(true)
+        XCTAssertEqual(speaker.stops, 1)
+        speaker.finishSpeaking()
+        transport.frames = [status("Three")]
+        try await waitUntil("frame read") { self.transport.frames.isEmpty }
+        await settle()
+        XCTAssertEqual(speaker.texts, ["One"], "Nothing is spoken while muted, and the pending status is dropped")
+        XCTAssertEqual(session.state, .waiting)
+    }
+
+    func testNoStatusIsSpokenAfterReplyAudioStarts() async throws {
+        try await waitWithFrames([status("One"), status("Two")])
+        transport.frames = [
+            .string(#"{"type":"agent.sentence","index":0,"text":"hi"}"#),
+            .string(#"{"type":"agent.audio","sequence":0,"sentence":0,"data":"AAA="}"#),
+            status("Three"),
+        ]
+        try await waitUntil("frames read") { self.transport.frames.isEmpty }
+        await settle()
+        XCTAssertEqual(speaker.stops, 1, "The first audio chunk stops the status")
+        speaker.finishSpeaking()
+        XCTAssertEqual(speaker.texts, ["One"])
+        XCTAssertNotNil(player.onStarted)
+    }
+
+    func testSpeakingOverAStatusInterruptsTheTurn() async throws {
+        try await waitWithFrames([status("Running tests")])
+        try await waitUntil("status capture") { self.speech.starts == 2 }
+        speech.text = "never mind"
+        speech.onSpeech?()
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertEqual(speaker.stops, 1)
+        XCTAssertEqual(tones.plays, [.submitted, .bargeIn])
+        try await waitUntil("heard sent") { self.transport.sent.count == 2 }
+        XCTAssertEqual(transport.sent[1], #"{"type":"user.heard","sentences":0}"#)
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .waiting, "Held until the server cancels the reply")
+        transport.frames = [status("Late"), .string(#"{"type":"agent.cancelled"}"#)]
+        try await waitUntil("held text sent") { self.transport.sent.count == 3 }
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 0", "user.text"])
+        XCTAssertEqual(speaker.texts, ["Running tests"])
+        XCTAssertEqual(transport.disconnects, 0)
+    }
+
+    func testReplyWithoutStatusesSpeaksNothing() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await startReply()
+        XCTAssertEqual(speech.starts, 1, "No listening while waiting without a status")
+        pushReplyFrames(done: true)
+        player.onStarted?()
+        try await waitUntil("next turn") { self.session.state == .recording }
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 1"])
+        XCTAssertTrue(speaker.texts.isEmpty)
+        XCTAssertEqual(speaker.stops, 0)
+    }
+
     func testMidReplyFailureReportsWhatWasHeardThenEndsWithoutReconnecting() async throws {
         makeSession()
         await startActive()
@@ -2441,9 +2543,14 @@ final class FakeTones: TonePlayer {
 @MainActor
 final class FakeSpeaker: PhraseSpeaker {
     private(set) var phrases: [FixedPhrase] = []
+    private(set) var texts: [String] = []
     private(set) var stops = 0
     var onStop: (() -> Void)?
     private var completions: [@MainActor () -> Void] = []
+    func speak(text: String, completion: @escaping @MainActor () -> Void) {
+        texts.append(text)
+        completions.append(completion)
+    }
     func speak(_ phrase: FixedPhrase, completion: @escaping @MainActor () -> Void) {
         phrases.append(phrase)
         completions.append(completion)

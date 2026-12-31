@@ -15,6 +15,8 @@ enum ResponseEvent: Equatable {
     case historyFull
     /// The server stopped the reply after the phone reported what it heard.
     case cancelled
+    /// A short line about the agent's progress, to speak while the reply is awaited.
+    case status(String)
 }
 
 /// Validates the frames of a single response, in order. Holds counts only, never audio.
@@ -57,6 +59,11 @@ struct ResponseAccumulator {
             sentences += 1
             chunksInSentence = 0
             return .sentence
+        case "agent.status":
+            // Allowed any time before the response completes; it changes no counts.
+            guard message.keys == ["type", "text"], let text = message.text, (1...80).contains(text.count),
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ResponseError.invalid }
+            return .status(text)
         case "history.full":
             guard sentences == 0, message.keys == ["type"] else { throw ResponseError.invalid }
             completed = true

@@ -68,6 +68,29 @@ final class ResponseDecodingTests: XCTestCase {
         }
     }
 
+    func testStatusIsAcceptedBeforeCompletionWithoutChangingCounts() throws {
+        func status(_ text: String) throws -> URLSessionWebSocketTask.Message { try frame(["type": "agent.status", "text": text]) }
+        var response = ResponseAccumulator()
+        XCTAssertEqual(try response.consume(status("Reading the file")), .status("Reading the file"))
+        XCTAssertEqual(try response.consume(text()), .sentence)
+        XCTAssertEqual(try response.consume(status(String(repeating: "é", count: 80))), .status(String(repeating: "é", count: 80)))
+        XCTAssertEqual(try response.consume(audio()), .audio(Data(repeating: 128, count: 2)))
+        XCTAssertEqual(try response.consume(status("Still going")), .status("Still going"))
+        XCTAssertEqual(try response.consume(done(1)), .done)
+        XCTAssertThrowsError(try response.consume(status("After done")), "A status after completion")
+        let invalid: [(String, URLSessionWebSocketTask.Message)] = [
+            ("extra key", try frame(["type": "agent.status", "text": "Hi", "index": 0])),
+            ("missing text", try frame(["type": "agent.status"])),
+            ("empty text", try status("")),
+            ("blank text", try status("  ")),
+            ("81 characters", try status(String(repeating: "a", count: 81))),
+        ]
+        for (name, message) in invalid {
+            var fresh = ResponseAccumulator()
+            XCTAssertThrowsError(try fresh.consume(message), name)
+        }
+    }
+
     func testFailedAfterAudioIsAccepted() throws {
         var response = ResponseAccumulator()
         _ = try response.consume(text(0, "One."))

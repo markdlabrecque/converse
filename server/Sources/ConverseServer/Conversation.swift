@@ -8,9 +8,13 @@ enum ConversationError: Error {
 
 struct ConversationConfig: Sendable {
     let bindHost: String
+    /// The longest silent wait in a turn; a status or reply text from upstream restarts it.
     let turnTimeout: TimeAmount
+    /// The longest a turn may run, and the upstream request's own timeout.
+    let turnMax: TimeAmount
 
-    init(environment: [String: String], turnTimeout: TimeAmount? = nil) throws {
+    /// Overrides skip the check that the maximum is not below the silent wait.
+    init(environment: [String: String], turnTimeout: TimeAmount? = nil, turnMax: TimeAmount? = nil) throws {
         let host = environment["CONVERSE_BIND_HOST"]?.trimmingCharacters(in: .whitespacesAndNewlines)
         bindHost = host.flatMap { $0.isEmpty ? nil : $0 } ?? "127.0.0.1"
         if let turnTimeout {
@@ -22,6 +26,20 @@ struct ConversationConfig: Sendable {
             self.turnTimeout = .seconds(seconds)
         } else {
             self.turnTimeout = .seconds(120)
+        }
+        if let turnMax {
+            self.turnMax = turnMax
+        } else if let value = environment["CONVERSE_TURN_MAX_SECONDS"] {
+            guard let seconds = Int64(value), (10...3600).contains(seconds) else {
+                throw Abort(.internalServerError, reason: "CONVERSE_TURN_MAX_SECONDS must be an integer from 10 to 3600")
+            }
+            guard TimeAmount.seconds(seconds) >= self.turnTimeout else {
+                throw Abort(.internalServerError,
+                            reason: "CONVERSE_TURN_MAX_SECONDS must not be below CONVERSE_TURN_TIMEOUT_SECONDS")
+            }
+            self.turnMax = .seconds(seconds)
+        } else {
+            self.turnMax = max(.seconds(600), self.turnTimeout)
         }
     }
 }
@@ -161,6 +179,9 @@ final class Conversation: @unchecked Sendable {
     private let agent: any Agent
     private let logger: Logger
     private let timeout: TimeAmount
+    private let maxTurn: TimeAmount
+    /// Whether the agent endpoint speaks the Converse extension; asked once per connection.
+    private var discovery: Task<Bool, Never>?
     /// The phone's lowercased UUID; its history lives in `history`, not in this object.
     private let phone: String
     private let history: HistoryStore
@@ -179,10 +200,11 @@ final class Conversation: @unchecked Sendable {
 
     /// Reads the agent's reply and speaks it; cancelled when the turn closes.
     private var turn: Task<Void, Never>?
-    private var deadline: Scheduled<Void>?
+    private lazy var deadline = TurnDeadline(
+        eventLoop: socket.eventLoop, silent: timeout, max: maxTurn, onExpire: { [weak self] in self?.close() })
 
     init(
-        socket: WebSocket, timeout: TimeAmount, agent: any Agent,
+        socket: WebSocket, timeout: TimeAmount, max: TimeAmount? = nil, agent: any Agent,
         phone: String, history: HistoryStore,
         logger: Logger = Logger(label: "converse.conversation"),
         synthesize: @escaping SynthesizeStream,
@@ -193,6 +215,7 @@ final class Conversation: @unchecked Sendable {
         self.sendFrame = sendFrame
         self.logger = logger
         self.timeout = timeout
+        self.maxTurn = max ?? Swift.max(.seconds(600), timeout)
         self.agent = agent
         self.phone = phone
         self.history = history
@@ -202,6 +225,8 @@ final class Conversation: @unchecked Sendable {
                 try await consumer(piece)
             }
         }
+        // Bounded by the agent's own 5 s limit; a turn waits for the answer before asking the agent.
+        discovery = Task { [agent] in await agent.discover() }
         socket.onText { [weak self] _, text in self?.receive(text) }
         socket.onBinary { [weak self] _, _ in self?.close() }
         // Retain the conversation until the channel closes, not through the
@@ -253,12 +278,13 @@ final class Conversation: @unchecked Sendable {
             heardWhileActive = nil
             failureSent = false
             // The deadline covers the whole turn: the agent's reply, its speech and agent.done.
-            deadline = socket.eventLoop.scheduleTask(in: timeout) { self.close() }
+            // A status or reply text from upstream restarts its silent wait, up to the maximum.
+            deadline.start()
             let userBytes = userText.utf8.count
             let speaker = Speaker(self)
             // File access runs off the event loop. The file is re-read every turn. One task
             // reads the reply and speaks it, so cancelling it closes the upstream request too.
-            turn = Task { [agent, history, phone, logger] in
+            turn = Task { [agent, history, phone, logger, discovery] in
                 var reply = ""
                 do {
                     let stored = try history.load(phone: phone)
@@ -275,12 +301,21 @@ final class Conversation: @unchecked Sendable {
                     // Speech hears a cleaned copy of each sentence; history stores `reply` as written.
                     var speech = SpeechText()
                     // Each sentence is spoken as soon as it is complete, before more of the reply is read.
-                    try await agent.reply(to: stored + [ChatMessage(role: .user, content: userText)]) { piece in
-                        reply += piece
-                        for sentence in splitter.push(piece) {
-                            if let text = speech.clean(sentence) { try await speaker.speak(text) }
-                        }
-                    }
+                    let statuses = await discovery?.value ?? false
+                    try await agent.reply(
+                        to: stored + [ChatMessage(role: .user, content: userText)], statuses: statuses,
+                        onText: { piece in
+                            self.socket.eventLoop.execute { self.upstreamActivity() }
+                            reply += piece
+                            for sentence in splitter.push(piece) {
+                                if let text = speech.clean(sentence) { try await speaker.speak(text) }
+                            }
+                        },
+                        onStatus: { text in
+                            // Written in order with the reply's frames; never logged.
+                            try await self.write(ConversationProtocol.json(["type": "agent.status", "text": text]),
+                                                 before: { self.upstreamActivity() })
+                        })
                     for sentence in splitter.finish() {
                         if let text = speech.clean(sentence) { try await speaker.speak(text) }
                     }
@@ -399,9 +434,13 @@ final class Conversation: @unchecked Sendable {
         }
     }
 
+    /// A status or reply text arrived from upstream while the turn runs.
+    private func upstreamActivity() {
+        if state == .active { deadline.activity() }
+    }
+
     private func stopDeadline() {
-        deadline?.cancel()
-        deadline = nil
+        deadline.stop()
     }
 
     private func awaitHeard(_ store: PendingStore) {
@@ -522,8 +561,7 @@ final class Conversation: @unchecked Sendable {
         // A lost or replaced connection stores nothing.
         pending = nil
         queuedText = nil
-        deadline?.cancel()
-        deadline = nil
+        deadline.stop()
         turn?.cancel()
         turn = nil
     }
@@ -537,6 +575,7 @@ final class Conversation: @unchecked Sendable {
 func configure(
     _ app: Application,
     turnTimeout: TimeAmount? = nil,
+    turnMax: TimeAmount? = nil,
     synthesize: Conversation.Synthesize? = nil,
     stream: Conversation.SynthesizeStream? = nil,
     agent: (any Agent)? = nil,
@@ -544,7 +583,7 @@ func configure(
 ) throws {
     // Validate configuration at startup, before the HTTP client is created.
     let environment = ProcessInfo.processInfo.environment
-    let config = try ConversationConfig(environment: environment, turnTimeout: turnTimeout)
+    let config = try ConversationConfig(environment: environment, turnTimeout: turnTimeout, turnMax: turnMax)
     let kokoro = try KokoroConfig(environment: environment)
     let historyStore = try history ?? HistoryStore(config: HistoryConfig(environment: environment))
     // AsyncHTTPClient has no default read timeout, but its connection timeout defaults to 10s.
@@ -554,7 +593,8 @@ func configure(
     let client = app.client
     let http = app.http.client.shared
     let agent = try agent ?? OpenAIChatAgent(
-        http: http, config: AgentConfig(environment: environment), requestTimeout: config.turnTimeout
+        http: http, config: AgentConfig(environment: environment), requestTimeout: config.turnMax,
+        logger: app.logger
     )
     let streamAudio: Conversation.SynthesizeStream = stream
         ?? synthesize.map(SpeechAudio.stream(wrapping:))
@@ -585,7 +625,7 @@ func configure(
         let response = Response(status: .switchingProtocols)
         response.upgrader = ConversationUpgrader { socket in
             _ = Conversation(
-                socket: socket, timeout: config.turnTimeout, agent: agent,
+                socket: socket, timeout: config.turnTimeout, max: config.turnMax, agent: agent,
                 phone: phone, history: historyStore, logger: app.logger,
                 synthesize: streamAudio,
                 consume: consumeAudio

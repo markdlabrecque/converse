@@ -107,11 +107,13 @@ extension XCTestCase {
     /// agent pointed at it.
     func withChatStub(
         _ handler: @escaping @Sendable (Request) async throws -> Response,
+        routes: (Application) -> Void = { _ in },
         _ body: (OpenAIChatAgent) async throws -> Void
     ) async throws {
         let app = try await Application.make(.testing)
         do {
             app.post("v1", "chat", "completions", use: handler)
+            routes(app)
             try await app.server.start(address: .hostname("127.0.0.1", port: 0))
             let port = try XCTUnwrap(app.http.server.shared.localAddress?.port)
             let config = try AgentConfig(environment: [
