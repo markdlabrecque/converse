@@ -280,7 +280,8 @@ private final class SpeechTestPlayer: ConversationPlayer {
     func close() {}
     func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
                      onRouteChange: @escaping () -> Void) throws {}
-    func enqueue(pcm: Data) throws {}
+    func enqueue(pcm: Data, sentence: Int) throws {}
+    var sentencesStarted: Int { 0 }
     func endStream() async throws {}
     func stop() {}
 }

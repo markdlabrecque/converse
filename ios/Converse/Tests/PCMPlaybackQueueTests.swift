@@ -146,6 +146,41 @@ final class PCMPlayerQueueRegressionTests: XCTestCase {
         }
     }
 
+    func testHeardSentencesCountsOnlySentencesWhoseAudioStartedPlaying() throws {
+        var queue = PCMPlaybackQueue()
+        try queue.append(bytes: 4_800, sentence: 0)
+        try queue.append(bytes: 2, sentence: 1)
+        XCTAssertEqual(queue.heardSentences, 0, "Nothing plays before the startup threshold")
+        try queue.append(bytes: 4_800, sentence: 2)
+        XCTAssertTrue(queue.started)
+        XCTAssertEqual(queue.heardSentences, 1, "Only the front chunk is playing")
+        queue.played(bytes: 4_800)
+        XCTAssertEqual(queue.heardSentences, 2)
+        queue.played(bytes: 2)
+        XCTAssertEqual(queue.heardSentences, 3)
+        queue.played(bytes: 4_800)
+        XCTAssertEqual(queue.heardSentences, 3, "An underrun keeps the count")
+        try queue.append(bytes: 2, sentence: 3)
+        XCTAssertEqual(queue.heardSentences, 4, "A chunk into an empty started queue plays at once")
+        XCTAssertThrowsError(try queue.append(bytes: 2, sentence: -1))
+    }
+
+    func testHeardSentencesForAShortReplyStartsAtEOF() throws {
+        var queue = PCMPlaybackQueue()
+        try queue.append(bytes: 2, sentence: 0)
+        try queue.append(bytes: 2, sentence: 1)
+        XCTAssertEqual(queue.heardSentences, 0)
+        try queue.finish()
+        XCTAssertEqual(queue.heardSentences, 1)
+        queue.played(bytes: 2)
+        queue.played(bytes: 2)
+        XCTAssertTrue(queue.drained)
+        XCTAssertEqual(queue.heardSentences, 2)
+        var silent = PCMPlaybackQueue()
+        try silent.finish()
+        XCTAssertEqual(silent.heardSentences, 0, "Playback never started")
+    }
+
     func testRepeatedUnderrunsDoNotReapplyStartupThresholdOrComplete() throws {
         var queue = PCMPlaybackQueue()
         try queue.append(bytes: 9_600)

@@ -38,7 +38,7 @@ In the current implementation, a successful connection establishes a session. It
 
 Ending a conversation can leave the session available for another conversation. Earlier context is then still available to the agent. Disconnecting ends both the conversation and the session; connecting again establishes a new session that continues the phone's stored history.
 
-There is an important implementation constraint. The protocol has no way to cancel one unfinished reply while preserving the session. If the user ends a conversation before reply delivery is complete, the app disconnects. In that case End conversation ends the session too. Once delivery is complete, stopping the remaining playback can preserve the session.
+There is an important implementation constraint. The phone cancels an unfinished reply only by reporting what it heard, which it does on barge-in and route changes. If the user ends a conversation before reply delivery is complete, the app disconnects instead, with no report. In that case End conversation ends the session too. Once delivery is complete, stopping the remaining playback reports what was heard and preserves the session.
 
 ```text
 Connect successfully
@@ -86,7 +86,7 @@ While listening, recognition produces provisional text and committed segments. C
 
 A silent capture attempt or an empty finalized transcript produces no submitted turn. An oversized utterance is rejected locally rather than sent as a partial contribution. Capture timing, size limits and error messages are specified in [the iPhone guide](../ios/Converse/README.md), not in the glossary.
 
-After a valid utterance is submitted, Converse keeps the microphone off while waiting for the reply. Once the reply starts playing, listening starts again with echo cancellation. The first recognized words stop playback and become the next utterance (barge-in). The protocol cannot cancel a turn, so the rest of an interrupted reply is received and discarded, and the new utterance is sent only after the server finishes it. If the reply finishes playing with no barge-in, the listening already running becomes the next turn. Speaking while Waiting does nothing.
+After a valid utterance is submitted, Converse keeps the microphone off while waiting for the reply. Once the reply starts playing, listening starts again with echo cancellation. The first recognized words stop playback and become the next utterance (barge-in). The phone reports how many sentences it played, which cancels a reply still being generated; anything of it already on its way is received and discarded, and the new utterance is sent only after the server answers with `agent.cancelled` (or `agent.done`, if the reply had already finished). If the reply finishes playing with no barge-in, the listening already running becomes the next turn. Speaking while Waiting does nothing.
 
 A turn can finish successfully, fail or be stopped. Stopping playback is not successful completion of that turn, even if the entire reply has already arrived.
 
@@ -104,7 +104,7 @@ Keep these boundaries distinct:
 | Playback drained | All scheduled audio has received the player's played-back completion callbacks | Successful delivery if EOF is still unvalidated; independent proof of audible speaker output |
 | Successful turn completion | Delivery is validated and playback is drained for the same current reply | Physical-device acceptance or proof that speech was intelligible |
 
-Listening resumes only after successful turn completion, and only while the conversation is still active. Empty playback buffers before delivery completes mean an underrun, not the end of a turn. Later audio belongs to the same reply; it is not a new turn. If the agent or speech synthesis fails after some of the reply's audio was sent, the server sends `agent.failed`, stores what the phone reports it heard, and closes the connection; the phone stops playback, says "The reply was cut short", does not reconnect, and ends the conversation as failed.
+Listening resumes only after successful turn completion, and only while the conversation is still active. Empty playback buffers before delivery completes mean an underrun, not the end of a turn. Later audio belongs to the same reply; it is not a new turn. If the agent or speech synthesis fails after some of the reply's audio was sent, the server sends `agent.failed`, stores what the phone reports it heard, and closes the connection; the phone stops playback, sends its heard report, says "The reply was cut short", does not reconnect, and ends the conversation as failed.
 
 Playback-start notification means the player node started. It is not a claim that the first sound physically reached the user's ears. Multiple network frames are likewise not proof of early audible playback.
 
@@ -112,7 +112,7 @@ Playback-start notification means the player node started. It is not a claim tha
 
 The server asks the agent for a reply using the phone's stored history plus the user's accepted text. It stores the turn when the phone sends its heard report, `user.heard {sentences}`: the agent's whole text if every sentence of a complete reply was heard, otherwise the heard sentences as spoken, marked `[cut off]`. A sentence that started playing counts as heard. A report that arrives while the reply is still being generated cancels the agent request. A connection lost or replaced before the report stores nothing.
 
-The count is the phone's account of playback, not proof that the user listened. The iPhone app does not send the report yet (markdlabrecque/converse#162).
+The count is the phone's account of playback, not proof that the user listened. The iPhone app sends it once per turn: when playback finishes, or when it stops early on barge-in, a route change, `agent.failed`, or End conversation after `agent.done`. It always precedes the next utterance. A dropped connection, full history, playback failure or audio interruption sends none.
 
 History belongs to the phone, not to a connection. The server keeps it as message text on its own disk, one file per phone identifier, across disconnects and restarts. It is never trimmed or summarized: once storing a turn would pass the configured cap, the server stores nothing and the phone hears that the history is full. If only the reply passes the cap, it is still spoken first. Only the server's `delete-history` command removes it. A newer connection from the same phone replaces the older one. Audio is never stored.
 
@@ -131,11 +131,11 @@ These are model expectations and code-derived behavior, not a new record of exec
 | The user connects and waits without starting | A session exists, but there is no active conversation and no microphone capture |
 | The user completes three exchanges without touching the phone | One conversation contains three turns in the same session; listening resumes after each complete reply |
 | The user stops while listening, then starts again | The first conversation ends and another begins in the same session; available history is retained |
-| The user stops after validated delivery but before playback drains | The conversation ends and the turn is stopped, not successfully completed; the session and reply text in history can remain |
-| The user stops during playback while the reply is still arriving | The conversation and session end because unfinished delivery cannot be cancelled independently |
+| The user stops after validated delivery but before playback drains | The conversation ends and the turn is stopped, not successfully completed; the phone reports the sentences it played, history keeps those, and the session remains |
+| The user stops during playback while the reply is still arriving | The conversation and session end: End conversation disconnects instead of reporting what was heard |
 | The audio queue runs dry before delivery completes | The turn is still in progress; no new turn starts and later audio continues the same reply |
 | The user speaks over a reply that has finished arriving | Playback stops; the speech is the next utterance and is sent when finalized |
-| The user speaks over a reply that is still arriving | Playback stops; the rest of the reply is discarded; the utterance is held until delivery completes, then sent; the session stays connected. The protocol still cannot cancel a turn |
+| The user speaks over a reply that is still arriving | Playback stops; the rest of the reply is discarded; the phone reports the sentences it played, which cancels the reply; the utterance is held until `agent.cancelled` (or `agent.done`) arrives, then sent; the session stays connected |
 | Permission or recognition preparation fails before submission | The conversation stops without a submitted turn; an otherwise open session can remain ready |
 | A final transcript contains a recognition mistake | It is still finalized text; finalization is not a guarantee of linguistic accuracy |
 | The server or audio source fails after some speech was delivered | The turn fails; partial speech is not successful completion and no automatic voice fallback is allowed |

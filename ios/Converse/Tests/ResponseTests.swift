@@ -76,6 +76,34 @@ final class ResponseDecodingTests: XCTestCase {
         XCTAssertEqual(try response.consume(frame(["type": "agent.failed"])), .failed)
     }
 
+    func testCancelledIsAcceptedOnlyAfterTheHeardReportAndBeforeDone() throws {
+        let cancelled = try frame(["type": "agent.cancelled"])
+        var response = ResponseAccumulator()
+        _ = try response.consume(text())
+        _ = try response.consume(audio())
+        XCTAssertEqual(response.sentences, 1)
+        response.heardReported()
+        XCTAssertEqual(try response.consume(cancelled), .cancelled)
+        XCTAssertThrowsError(try response.consume(cancelled), "twice")
+        XCTAssertThrowsError(try response.consume(frame(["type": "history.full"])), "history.full after cancelled")
+        XCTAssertThrowsError(try response.consume(audio(sequence: 1)), "audio after cancelled")
+        let cases: [(String, Bool, [URLSessionWebSocketTask.Message])] = [
+            ("without a report", false, [try text(), try audio(), cancelled]),
+            ("first frame without a report", false, [cancelled]),
+            ("with extra keys", true, [try text(), try audio(), try frame(["type": "agent.cancelled", "x": 1])]),
+            ("after agent.done", true, [try text(), try audio(), try done(1), cancelled]),
+        ]
+        for (name, reported, frames) in cases {
+            var response = ResponseAccumulator()
+            if reported { response.heardReported() }
+            for frame in frames.dropLast() { _ = try response.consume(frame) }
+            XCTAssertThrowsError(try response.consume(frames.last!), name)
+        }
+        var early = ResponseAccumulator()
+        early.heardReported()
+        XCTAssertEqual(try early.consume(cancelled), .cancelled, "A report before any audio may be cancelled too")
+    }
+
     func testHistoryFullIsAcceptedOnlyAsTheExactFirstFrame() throws {
         var response = ResponseAccumulator()
         XCTAssertEqual(try response.consume(frame(["type": "history.full"])), .historyFull)
@@ -280,7 +308,8 @@ final class ResponseLifecycleTests: XCTestCase {
             player.finish()
             await waitFor(.ready)
         }
-        XCTAssertEqual(transport.sent.count, 2)
+        await milestone("last heard report") { self.transport.sent.count == 4 }
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 1", "user.text", "user.heard 1"])
         XCTAssertTrue(logs.isEmpty)
         session.disconnect()
     }
@@ -493,7 +522,8 @@ final class ResponseLifecycleTests: XCTestCase {
                 XCTAssertEqual(player.ends, turn)
                 XCTAssertTrue(session.isConversationActive)
             }
-            XCTAssertEqual(transport.sent.count, 3)
+            await milestone("last heard report") { self.transport.sent.count == 6 }
+            XCTAssertEqual(sentSummary(transport.sent), Array(repeating: ["user.text", "user.heard 1"], count: 3).flatMap { $0 })
             XCTAssertTrue(logs.isEmpty)
             session.disconnect()
         }
@@ -727,7 +757,8 @@ final class ResponseLifecycleTests: XCTestCase {
         call.setMuted(false)
         await waitFor(.recording)
         XCTAssertEqual(speech.starts, 2)
-        XCTAssertEqual(transport.sent.count, 1)
+        await milestone("heard report") { self.transport.sent.count == 2 }
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 1"])
         session.disconnect()
     }
 
@@ -784,7 +815,10 @@ private final class ResponseTransport: ConversationTransport {
     var onWaiting: (() -> Void)?
     var completedReceives = 0
     func connect(to url: URL) async throws { connects += 1 }
-    func send(text: String) async throws { sent.append(text) }
+    func send(text: String) async throws {
+        sent.append(text)
+        events.signal()
+    }
     func receive() async throws -> URLSessionWebSocketTask.Message {
         defer { completedReceives += 1; events.signal() }
         try Task.checkCancellation()
@@ -839,7 +873,8 @@ private final class ResponsePlayer: ConversationPlayer {
         self.onStarted = onStarted
         self.onFailure = onFailure
     }
-    func enqueue(pcm: Data) throws {
+    var sentencesStarted = 0
+    func enqueue(pcm: Data, sentence: Int) throws {
         buffers.append(pcm)
         if fail { throw ResponseError.invalid }
         drained = false

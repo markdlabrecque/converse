@@ -144,8 +144,6 @@ The server trims whitespace and sends the text, with the phone's stored [history
 
 The phone sends `{"type":"user.heard","sentences":2}` exactly once per turn, when playback finishes or stops early, and before its next `user.text`. A sentence that started playing counts as heard. A count above the sentences sent, `user.text` before the report, or a report with no turn open closes the connection (1008). The wait for the report has no time limit.
 
-The iPhone app does not send `user.heard` yet (markdlabrecque/converse#162), so against this server its second message closes the connection. Keep running the older server until the app is updated.
-
 The phone adds the query item `phone=<UUID>` (a random per-phone identifier) to the connection URL, next to any other query items; the server refuses connections without it. The server sends `{"type":"history.full"}` (no other keys) when storing the turn would pass the history cap, then closes the connection normally. It is the first and only frame of the response when the user text alone passes the cap, or follows `agent.done` when the reply does, after the reply has been spoken; the phone plays the rest of that reply first. Then the phone speaks "Conversation history is full", does not reconnect, and ends the conversation as failed.
 
 The iPhone receives while playing on one audio engine per reply. It starts at 9600 PCM bytes, about 200 ms, or flushes a shorter completed reply at EOF. It keeps capture off during buffering, playback and temporary underruns. A turn finishes only after validated `agent.done` AND actual playback of the last scheduled sample. An empty queue before done is not completion. Neither multiple network frames nor first wire audio proves early speaker output.

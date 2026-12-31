@@ -17,6 +17,8 @@ final class PCMPlayer: ConversationPlayer, TonePlayer {
     private var ended = false
     private var streaming = false
     private var onRouteChange: (() -> Void)?
+    /// Kept after stop and the end of the stream; reset by beginStream.
+    private(set) var sentencesStarted = 0
 
     /// Engines created over the player's life. Tests assert one per call.
     private(set) var enginesCreated = 0
@@ -121,6 +123,7 @@ final class PCMPlayer: ConversationPlayer, TonePlayer {
     func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
                      onRouteChange: @escaping () -> Void) throws {
         stop()
+        sentencesStarted = 0
         guard let engine else { throw ResponseError.invalid }
         let format = try Self.makeBuffer(pcm: Data(count: 2)).format
         if needsRestart || !engine.isRunning {
@@ -138,17 +141,18 @@ final class PCMPlayer: ConversationPlayer, TonePlayer {
     }
 
     /// Schedules one chunk behind those already queued. Never waits for playback.
-    func enqueue(pcm: Data) throws {
+    func enqueue(pcm: Data, sentence: Int) throws {
         try lifetime.check()
         guard streaming, !ended, let node else { throw ResponseError.invalid }
         // Validate the cap before allocating Float32 storage. Scheduled buffers count
         // until dataPlayedBack, including those waiting for the startup threshold.
         var updated = queue
-        try updated.append(bytes: pcm.count)
+        try updated.append(bytes: pcm.count, sentence: sentence)
         let buffer = try Self.makeBuffer(pcm: pcm)
         guard let id = lifetime.id else { throw ResponseError.invalid }
         let bytes = pcm.count
         queue = updated
+        noteHeard()
         node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             Task { @MainActor in self?.chunkPlayed(id, bytes: bytes) }
         }
@@ -161,6 +165,7 @@ final class PCMPlayer: ConversationPlayer, TonePlayer {
         guard streaming, !ended, let id = lifetime.id else { throw ResponseError.invalid }
         ended = true
         try queue.finish()
+        noteHeard()
         if queue.drained {
             finishStream(id)
             return
@@ -172,6 +177,7 @@ final class PCMPlayer: ConversationPlayer, TonePlayer {
     private func chunkPlayed(_ id: UUID, bytes: Int) {
         guard lifetime.id == id else { return }
         queue.played(bytes: bytes)
+        noteHeard()
         guard queue.drained else { return }
         finishStream(id)
     }
@@ -213,6 +219,11 @@ final class PCMPlayer: ConversationPlayer, TonePlayer {
         guard queue.started, let node, !node.isPlaying, let id = lifetime.id else { return }
         node.play()
         lifetime.started(id)
+    }
+
+    /// The queue is reset on teardown, so its count is copied as it grows.
+    private func noteHeard() {
+        sentencesStarted = max(sentencesStarted, queue.heardSentences)
     }
 
     static func makeBuffer(pcm: Data) throws -> AVAudioPCMBuffer {

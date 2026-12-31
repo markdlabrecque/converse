@@ -67,7 +67,7 @@ final class PCMPlayerRuntimeTests: XCTestCase {
         XCTAssertEqual(player.enginesCreated, 1)
         for reply in 0..<2 {
             try player.beginStream(onStarted: {}, onFailure: {}, onRouteChange: {})
-            try player.enqueue(pcm: Data(count: 2))
+            try player.enqueue(pcm: Data(count: 2), sentence: 0)
             try await player.endStream()
             if reply == 0 { player.simulateConfigurationChange() }
         }
@@ -85,10 +85,10 @@ final class PCMPlayerRuntimeTests: XCTestCase {
         defer { player.close() }
         var routed = 0
         try player.beginStream(onStarted: {}, onFailure: {}, onRouteChange: { routed += 1 })
-        try player.enqueue(pcm: Data(count: 48_000 * 5))
+        try player.enqueue(pcm: Data(count: 48_000 * 5), sentence: 0)
         player.simulateConfigurationChange()
         XCTAssertEqual(routed, 1)
-        XCTAssertThrowsError(try player.enqueue(pcm: Data(count: 2)))
+        XCTAssertThrowsError(try player.enqueue(pcm: Data(count: 2), sentence: 0))
         try player.beginStream(onStarted: {}, onFailure: {}, onRouteChange: {})
         XCTAssertEqual(player.enginesCreated, 1)
     }
@@ -101,10 +101,10 @@ final class PCMPlayerRuntimeTests: XCTestCase {
         var routed = 0
         var failures = 0
         try player.beginStream(onStarted: {}, onFailure: { failures += 1 }, onRouteChange: { routed += 1 })
-        try player.enqueue(pcm: Data(count: 2))
+        try player.enqueue(pcm: Data(count: 2), sentence: 0)
         player.play(.bargeIn)
         player.play(.submitted)
-        try player.enqueue(pcm: Data(count: 2))
+        try player.enqueue(pcm: Data(count: 2), sentence: 0)
         XCTAssertEqual(player.enginesCreated, 1)
         XCTAssertEqual(failures, 0)
         XCTAssertEqual(routed, 0)
@@ -120,7 +120,7 @@ final class PCMPlayerRuntimeTests: XCTestCase {
             var failures = 0
             try player.beginStream(onStarted: { starts += 1 }, onFailure: { failures += 1 }, onRouteChange: {})
             defer { player.stop() }
-            try player.enqueue(pcm: Data(count: bytes))
+            try player.enqueue(pcm: Data(count: bytes), sentence: 0)
             XCTAssertEqual(starts, bytes >= 9_600 ? 1 : 0)
             let completed = expectation(description: "actual dataPlayedBack resolves EOF")
             let drain = Task { @MainActor in
@@ -143,7 +143,7 @@ final class PCMPlayerRuntimeTests: XCTestCase {
         var starts = 0
         var failures = 0
         try player.beginStream(onStarted: { starts += 1 }, onFailure: { failures += 1 }, onRouteChange: {})
-        try player.enqueue(pcm: Data(count: 48_000 * 5))
+        try player.enqueue(pcm: Data(count: 48_000 * 5), sentence: 0)
         let entered = expectation(description: "EOF finalizer entered")
         let settled = expectation(description: "stop cancels actual engine drain")
         let drain = Task { @MainActor in
@@ -163,7 +163,7 @@ final class PCMPlayerRuntimeTests: XCTestCase {
         XCTAssertEqual(starts, 1)
         XCTAssertEqual(failures, 0, "Explicit stop is not a playback failure")
         try player.beginStream(onStarted: { starts += 1 }, onFailure: { failures += 1 }, onRouteChange: {})
-        try player.enqueue(pcm: Data(count: 2))
+        try player.enqueue(pcm: Data(count: 2), sentence: 0)
         let restarted = expectation(description: "replacement stream drains")
         let replacement = Task { @MainActor in
             defer { restarted.fulfill() }
@@ -185,13 +185,13 @@ final class PCMPlayerRuntimeTests: XCTestCase {
         var starts = 0
         let failed = expectation(description: "actual notification observer fails the stream")
         try player.beginStream(onStarted: { starts += 1 }, onFailure: { failed.fulfill() }, onRouteChange: {})
-        try player.enqueue(pcm: Data(count: 48_000 * 5))
+        try player.enqueue(pcm: Data(count: 48_000 * 5), sentence: 0)
         NotificationCenter.default.post(
             name: AVAudioSession.interruptionNotification, object: nil,
             userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue]
         )
         await fulfillment(of: [failed], timeout: 3)
-        XCTAssertThrowsError(try player.enqueue(pcm: Data(count: 2)))
+        XCTAssertThrowsError(try player.enqueue(pcm: Data(count: 2), sentence: 0))
         do {
             try await player.endStream()
             XCTFail("Interrupted stream must not complete successfully")

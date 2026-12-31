@@ -121,6 +121,20 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(speech.starts, 1)
     }
 
+    func testEndConversationDuringHistoryFullPlaybackSendsNoReport() async throws {
+        makeSession()
+        await startActive()
+        player.holdEnd = true
+        try await startReply(done: true)
+        player.onStarted?()
+        player.sentencesStarted = 1
+        transport.frames.append(.string(#"{"type":"history.full"}"#))
+        try await waitUntil("history.full read") { self.transport.onDisconnect == nil }
+        session.endConversation()
+        await settle()
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text"])
+    }
+
     func testHistoryFullAfterDoneLetsTheReplyPlayThenEndsWithoutReconnecting() async throws {
         makeSession()
         await startActive()
@@ -1479,7 +1493,7 @@ final class SessionControllerTests: XCTestCase {
         try await waitUntil("done clears reply") { self.player.stops > stops }
         XCTAssertEqual(player.enqueues, 1, "Only the chunk played before barge-in")
         XCTAssertEqual(player.begins, 1)
-        XCTAssertEqual(transport.sent.count, 1)
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 0"])
         XCTAssertEqual(session.state, .recording)
         XCTAssertNil(session.error?.phoneText)
         XCTAssertEqual(transport.disconnects, 0)
@@ -1534,7 +1548,8 @@ final class SessionControllerTests: XCTestCase {
         await session.submitCapture()
         XCTAssertEqual(tones.plays, [.submitted, .bargeIn, .submitted])
         pushReplyFrames(audio: 1, done: true)
-        try await waitUntil("held text sent") { self.transport.sent.count == 2 }
+        try await waitUntil("held text sent") { self.transport.sent.count == 3 }
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 0", "user.text"])
         for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(tones.plays, [.submitted, .bargeIn, .submitted])
     }
@@ -1635,15 +1650,16 @@ final class SessionControllerTests: XCTestCase {
         try await bargeIn()
         await session.submitCapture()
         XCTAssertEqual(session.state, .waiting)
-        XCTAssertEqual(transport.sent.count, 1)
+        try await waitUntil("heard sent") { self.transport.sent.count == 2 }
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 0"], "Reported at barge-in, before agent.done")
         pushReplyFrames(audio: 1, done: true)
-        try await waitUntil("held text sent") { self.transport.sent.count == 2 }
+        try await waitUntil("held text sent") { self.transport.sent.count == 3 }
         let frame = try XCTUnwrap(transport.sent.last)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: String])
         XCTAssertEqual(json, ["type": "user.text", "text": "next question"])
         XCTAssertEqual(session.state, .waiting)
         for _ in 0..<20 { await Task.yield() }
-        XCTAssertEqual(transport.sent.count, 2)
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 0", "user.text"])
         XCTAssertEqual(transport.disconnects, 0)
     }
 
@@ -1657,7 +1673,7 @@ final class SessionControllerTests: XCTestCase {
         try await waitUntil("frames consumed") { self.transport.frames.isEmpty }
         for _ in 0..<20 { await Task.yield() }
         await session.submitCapture()
-        XCTAssertEqual(transport.sent.count, 2)
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 0", "user.text"])
         XCTAssertEqual(session.state, .waiting)
     }
 
@@ -1673,7 +1689,7 @@ final class SessionControllerTests: XCTestCase {
         speech.onSpeech?()
         XCTAssertEqual(session.state, .recording)
         await session.submitCapture()
-        XCTAssertEqual(transport.sent.count, 2)
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 0", "user.text"])
         XCTAssertEqual(session.state, .waiting)
     }
 
@@ -1711,7 +1727,172 @@ final class SessionControllerTests: XCTestCase {
         speech.onSpeech?()
         XCTAssertEqual(silence.schedules, silences + 1)
         await session.submitCapture()
-        XCTAssertEqual(transport.sent.count, 2)
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 1", "user.text"])
+    }
+
+    // MARK: Heard report (#162)
+
+    /// A reply with one chunk per sentence. Sequence numbers run across the sentences.
+    private func replyFrames(_ sentences: Range<Int>, done: Bool = false) -> [URLSessionWebSocketTask.Message] {
+        var frames: [URLSessionWebSocketTask.Message] = []
+        for i in sentences {
+            frames.append(.string(#"{"type":"agent.sentence","index":\#(i),"text":"Sentence \#(i)."}"#))
+            frames.append(.string(#"{"type":"agent.audio","sequence":\#(i),"sentence":\#(i),"data":"AAA="}"#))
+        }
+        if done { frames.append(.string(#"{"type":"agent.done","sentences":\#(sentences.upperBound),"chunks":\#(sentences.upperBound)}"#)) }
+        return frames
+    }
+
+    func testFullyPlayedReplyReportsEverySentenceOnceBeforeTheNextText() async throws {
+        makeSession()
+        await connect()
+        player.holdEnd = true
+        await session.startConversation()
+        await session.submitCapture()
+        transport.frames = replyFrames(0..<4, done: true)
+        try await waitUntil("end stream pending") { self.player.pendingEnd != nil }
+        XCTAssertEqual(player.sentences, [0, 1, 2, 3])
+        XCTAssertEqual(transport.sent.count, 1, "Nothing is reported while the reply plays")
+        player.drain()
+        try await waitUntil("next turn") { self.session.state == .recording }
+        await session.submitCapture()
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 4", "user.text"])
+        XCTAssertEqual(transport.sent[1], #"{"type":"user.heard","sentences":4}"#)
+    }
+
+    func testBargeInAfterTwoOfFourReportsTwoAndCancelledSendsTheHeldText() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        speech.text = "next question"
+        await session.submitCapture()
+        transport.frames = replyFrames(0..<2)
+        try await waitUntil("two sentences queued") { self.player.enqueues == 2 }
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == 2 }
+        player.sentencesStarted = 2
+        speech.onSpeech?()
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .waiting)
+        try await waitUntil("heard sent") { self.transport.sent.count == 2 }
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 2"])
+        // Frames already on their way are validated and dropped, then the server cancels.
+        transport.frames = replyFrames(2..<3) + [.string(#"{"type":"agent.cancelled"}"#)]
+        try await waitUntil("held text sent") { self.transport.sent.count == 3 }
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(transport.sent[2].utf8)) as? [String: String])
+        XCTAssertEqual(json, ["type": "user.text", "text": "next question"])
+        XCTAssertEqual(player.enqueues, 2)
+        XCTAssertEqual(session.state, .waiting)
+        XCTAssertEqual(transport.disconnects, 0)
+        XCTAssertNil(session.error)
+    }
+
+    func testRouteChangeBeforePlaybackStartedReportsZero() async throws {
+        makeSession()
+        await connect()
+        await session.startConversation()
+        try await startReply()
+        XCTAssertEqual(session.state, .waiting)
+        player.routeChange()
+        try await waitUntil("heard sent") { self.transport.sent.count == 2 }
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 0"])
+        XCTAssertEqual(transport.disconnects, 0)
+    }
+
+    func testMidReplyFailureReportsWhatWasHeardThenEndsWithoutReconnecting() async throws {
+        makeSession()
+        await startActive()
+        let id = call.id(0)
+        try await startReply()
+        player.onStarted?()
+        player.sentencesStarted = 1
+        // The server closes as soon as it has the report.
+        transport.onSend = { [weak self] in
+            guard let self, self.transport.sent.last?.contains("user.heard") == true else { return }
+            XCTAssertEqual(self.transport.disconnects, 0, "Reported before the connection is closed")
+            self.transport.onDisconnect?(.closeCode(1011))
+        }
+        transport.frames = Array(replyFrames(1..<2)) + [.string(#"{"type":"agent.failed"}"#)]
+        try await waitUntil("reply cut short") { self.session.error == .replyCutShort }
+        await settle()
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 1"])
+        XCTAssertEqual(speaker.phrases, [.replyCutShort])
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertNil(retry.action)
+        XCTAssertTrue(call.reconnecting.isEmpty)
+        speaker.finishSpeaking()
+        XCTAssertEqual(call.ends, [.init(id: id, failed: true)])
+    }
+
+    func testFailureAfterABargeInReportSendsNoSecondReportAndDropsTheHeldText() async throws {
+        makeSession()
+        await startActive()
+        try await bargeIn()
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .waiting)
+        try await waitUntil("heard sent") { self.transport.sent.count == 2 }
+        transport.frames.append(.string(#"{"type":"agent.failed"}"#))
+        try await waitUntil("reply cut short") { self.session.error == .replyCutShort }
+        await settle()
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 0"])
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertEqual(speaker.phrases, [.replyCutShort])
+    }
+
+    func testCancelledWithoutAReportIsAProtocolError() async throws {
+        makeSession()
+        await startActive()
+        try await startReply()
+        transport.frames.append(.string(#"{"type":"agent.cancelled"}"#))
+        try await waitUntil("disconnected") { self.session.state == .disconnected }
+        XCTAssertEqual(session.error, .receiveFailed)
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text"])
+    }
+
+    func testEndConversationAfterDoneReportsWhatPlayedOnce() async throws {
+        makeSession()
+        await connect()
+        player.holdEnd = true
+        await session.startConversation()
+        try await startReply(done: true)
+        player.onStarted?()
+        try await waitUntil("end stream pending") { self.player.pendingEnd != nil }
+        player.sentencesStarted = 1
+        session.endConversation()
+        session.endConversation()
+        await settle()
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 1"])
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(transport.disconnects, 0)
+    }
+
+    func testDroppedConnectionSendsNoReport() async throws {
+        makeSession()
+        await startActive()
+        try await startReply()
+        player.onStarted?()
+        player.sentencesStarted = 1
+        await dropConnection()
+        XCTAssertEqual(session.state, .reconnecting)
+        await fireRetry()
+        XCTAssertEqual(session.state, .recording)
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text"])
+    }
+
+    func testEndBeforeDoneAndPlaybackFailureSendNoReport() async throws {
+        for failPlayback in [false, true] {
+            makeSession()
+            await startActive()
+            player.failBegin = failPlayback
+            await session.submitCapture()
+            transport.frames = replyFrames(0..<1)
+            try await waitUntil("player begun") { self.player.begins == 1 }
+            if !failPlayback { session.endConversation() }
+            try await waitUntil("disconnected") { self.session.state == .disconnected }
+            await settle()
+            XCTAssertEqual(sentSummary(transport.sent), ["user.text"])
+        }
     }
 
     // MARK: Audio route change (#133)
@@ -1743,7 +1924,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertTrue(session.isConversationActive)
         speech.text = "next"
         await session.submitCapture()
-        XCTAssertEqual(transport.sent.count, 2)
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 0", "user.text"])
     }
 
     func testRouteChangeWhileDrainingAfterDoneListensAgain() async throws {
@@ -1764,7 +1945,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(speech.starts, 2)
         speech.text = "next"
         await session.submitCapture()
-        XCTAssertEqual(transport.sent.count, 2)
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 0", "user.text"])
     }
 
     func testRouteChangeWhileMutedStaysMutedAndDoesNotListen() async throws {
@@ -1863,7 +2044,7 @@ final class SessionControllerTests: XCTestCase {
         pushReplyFrames(audio: 1, done: true)
         try await waitUntil("frames consumed") { self.transport.frames.isEmpty }
         for _ in 0..<20 { await Task.yield() }
-        XCTAssertEqual(transport.sent.count, 1, "The held text was discarded")
+        XCTAssertEqual(sentSummary(transport.sent), ["user.text", "user.heard 0"], "The held text was discarded")
         XCTAssertNil(session.error?.phoneText)
         XCTAssertEqual(transport.disconnects, 0)
         XCTAssertEqual(session.state, .ready)
@@ -2020,6 +2201,16 @@ final class SessionControllerTests: XCTestCase {
 }
 
 private enum TestError: Error { case failed }
+
+/// Each sent frame as its type, plus the count for `user.heard` (such as "user.heard 2").
+func sentSummary(_ sent: [String]) -> [String] {
+    sent.map { text in
+        let json = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
+        let type = json["type"] as? String ?? "?"
+        guard let sentences = json["sentences"] as? Int else { return type }
+        return "\(type) \(sentences)"
+    }
+}
 
 /// Shared with other test files that need a call for Start.
 @MainActor
@@ -2215,9 +2406,13 @@ private final class FakePlayer: ConversationPlayer {
         self.onStarted = onStarted
         self.onRouteChange = onRouteChange
     }
-    func enqueue(pcm: Data) throws {
+    var sentencesStarted = 0
+    /// The sentence index of each chunk enqueued.
+    var sentences: [Int] = []
+    func enqueue(pcm: Data, sentence: Int) throws {
         if routeStopped { throw CancellationError() }
         enqueues += 1
+        sentences.append(sentence)
     }
     func endStream() async throws {
         if routeStopped { throw CancellationError() }
@@ -2476,6 +2671,7 @@ extension SessionControllerTests {
         try await bargeIn()
         await session.submitCapture()
         XCTAssertEqual(session.state, .waiting)
+        try await waitUntil("heard sent") { self.transport.sent.count == 2 }
         let sent = transport.sent
         await dropConnection()
         XCTAssertEqual(session.state, .reconnecting)
