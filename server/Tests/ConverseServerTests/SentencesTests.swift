@@ -59,4 +59,42 @@ final class SentencesTests: XCTestCase {
         XCTAssertTrue(parts.allSatisfy { $0.utf8.count <= Sentences.maxBytes })
         XCTAssertEqual(parts.map(\.utf8.count), [4_093, 3_908]) // 1 + 1,023 × 4, then 977 × 4
     }
+
+    func testSplitterMatchesSplitHoweverTheReplyArrives() {
+        let replies = [
+            "It is late. Go home.", "Bring snacks, e.g. this one. Then 42 more!", "Pi is 3.14 today. See a.B for that",
+            "Wait.  \nNext line\r\nThird? yes. ", "One.   Two. \t Three.", "Trailing dot. ", "Hi. . Fine.",
+            "  One.\n\n \n  two  \n", "Héllo wörld 🌍. Ça va? 🌍🌍 ok.",
+            Array(repeating: "word", count: 1_000).joined(separator: " ") + ". Short one.",
+            "a" + String(repeating: "🌍", count: 2_000),
+        ]
+        var random = SystemRandomNumberGenerator()
+        for reply in replies {
+            let characters = Array(reply)
+            var chunkings = [characters.map { [$0] }]
+            for _ in 0..<20 {
+                var chunks: [[Character]] = [], start = 0
+                while start < characters.count {
+                    let end = min(characters.count, start + Int.random(in: 1...8, using: &random))
+                    chunks.append(Array(characters[start..<end]))
+                    start = end
+                }
+                chunkings.append(chunks)
+            }
+            for chunks in chunkings {
+                var splitter = SentenceSplitter()
+                let pieces = chunks.flatMap { splitter.push(String($0)) } + splitter.finish()
+                XCTAssertEqual(pieces, Sentences.split(reply), reply.prefix(40) + "")
+            }
+        }
+    }
+
+    func testSplitterWaitsForTheNextCharacterAfterPunctuation() {
+        var splitter = SentenceSplitter()
+        XCTAssertEqual(splitter.push("One.\nTw"), ["One."], "A line break counts at once")
+        XCTAssertEqual(splitter.push("o. "), [], "A full stop waits for what follows")
+        XCTAssertEqual(splitter.push("e.g. x. Three"), ["Two. e.g. x."], "T confirms the boundary")
+        XCTAssertEqual(splitter.push("!"), [])
+        XCTAssertEqual(splitter.finish(), ["Three!"])
+    }
 }

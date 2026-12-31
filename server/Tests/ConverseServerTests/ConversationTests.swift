@@ -619,7 +619,7 @@ final class ConversationTests: XCTestCase {
         }) { socket in
             try await socket.send(.string(self.userText("one")))
             _ = try await self.receive(socket)
-            // Synthesis starts once the turn is stored, just after the first agent.sentence.
+            // Synthesis starts just after the first agent.sentence.
             await self.fulfillment(of: [started], timeout: 3)
             try await socket.send(.string(self.userText("two")))
             await self.assertClosed(socket)
@@ -840,7 +840,7 @@ final class ConversationTests: XCTestCase {
 
 /// A WebSocketKit client. Unlike URLSessionWebSocketTask on Linux it reads whole large frames,
 /// so chunked audio can be checked on every platform.
-private final class WireClient {
+final class WireClient {
     private let socket: WebSocket
     private var frames: AsyncStream<[String: Any]>.AsyncIterator
 
@@ -853,6 +853,10 @@ private final class WireClient {
         // Its own phone identifier, so neither connection takes over the other.
         let url = peer.originalRequest!.url!.absoluteString.replacingOccurrences(of: "http://", with: "ws://")
             .replacingOccurrences(of: testPhone, with: UUID().uuidString.lowercased())
+        return try await connect(to: url)
+    }
+
+    static func connect(to url: String) async throws -> WireClient {
         let (stream, continuation) = AsyncStream<[String: Any]>.makeStream()
         let socket: WebSocket = try await withCheckedThrowingContinuation { opened in
             WebSocket.connect(
@@ -873,6 +877,8 @@ private final class WireClient {
     var closeCode: WebSocketErrorCode? { socket.closeCode }
 
     func send(_ text: String) async throws { try await socket.send(text) }
+
+    func close() { socket.close(code: .goingAway, promise: nil) }
 
     func next() async throws -> [String: Any] {
         guard let frame = await frames.next() else { throw ConversationError.invalidMessage }

@@ -208,13 +208,17 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(full.metadata["historyMessages"], "2")
     }
 
-    func testCapRejectsReplyWithoutSendingIt() async throws {
+    func testReplyOverCapIsSpokenThenHistoryFull() async throws {
         let store = try temporaryHistory(maxBytes: 65_536)
         try store.append(phone: testPhone, user: String(repeating: "u", count: 30_000), reply: String(repeating: "a", count: 30_000))
         let agent = RecordingAgent(replySize: 5_535)
         try await withServer(agent: agent, history: store) { url in
             let socket = try await TestWebSocket.connect(to: url)
             try await socket.send(.string(Self.userText("hi")))
+            var types: [String] = []
+            while let type = try await frame(socket)["type"] as? String, type != "agent.done" { types.append(type) }
+            // 5,535 bytes without a space: two sentences of at most 4,096 bytes.
+            XCTAssertEqual(types, ["agent.sentence", "agent.audio", "agent.sentence", "agent.audio"])
             try await self.expectHistoryFull(socket)
         }
         XCTAssertEqual(agent.seen.count, 1)

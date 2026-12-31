@@ -119,6 +119,34 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(speech.starts, 1)
     }
 
+    func testHistoryFullAfterDoneLetsTheReplyPlayThenEndsWithoutReconnecting() async throws {
+        makeSession()
+        await startActive()
+        let id = call.id(0)
+        player.holdEnd = true
+        try await startReply(done: true)
+        player.onStarted?()
+        transport.frames.append(.string(#"{"type":"history.full"}"#))
+        try await waitUntil("history.full read") { self.transport.onDisconnect == nil }
+        await settle()
+        let stops = player.stops
+        XCTAssertEqual(stops, 0, "The reply keeps playing")
+        XCTAssertEqual(speaker.phrases, [])
+        XCTAssertEqual(session.state, .playing)
+        player.drain()
+        try await waitUntil("history full") { self.session.error == .historyFull }
+        await settle()
+        XCTAssertEqual(speaker.phrases, [.historyFull])
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertNil(retry.action)
+        XCTAssertFalse(speaker.phrases.contains(.reconnecting))
+        speaker.finishSpeaking()
+        XCTAssertEqual(call.ends, [.init(id: id, failed: true)])
+        XCTAssertEqual(transport.connects, 1)
+        XCTAssertEqual(transport.sent.count, 1)
+    }
+
     func testHistoryFullPhraseLimitStillEndsTheCall() async throws {
         makeSession()
         await startActive()

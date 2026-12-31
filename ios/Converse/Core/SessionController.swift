@@ -210,6 +210,8 @@ public final class SessionController: ObservableObject {
     private var receiver: Task<Void, Never>?
     private var playback: Task<Void, Never>?
     private var response = ResponseAccumulator()
+    /// `history.full` followed `agent.done`: end the conversation when the reply has played.
+    private var historyFullPending = false
     private struct Reply {
         let id = UUID()
         var playerBegun = false
@@ -549,6 +551,7 @@ public final class SessionController: ObservableObject {
     /// The user spoke over the reply: stop playing it and make the capture the next turn.
     private func bargeIn(capture id: UUID) {
         guard state == .playing, overlapCaptureID == id, let current = reply else { return }
+        if historyFullPending { return historyFull() }
         overlapCaptureID = nil
         reply?.interrupted = true
         if current.networkFinished {
@@ -573,6 +576,7 @@ public final class SessionController: ObservableObject {
     /// completions that run next already see the reply as interrupted.
     private func playbackRouteChanged(connection: UUID) {
         guard state == .waiting || state == .playing, let current = reply, !current.interrupted else { return }
+        if historyFullPending { return historyFull() }
         log("Audio route changed during a reply")
         reply?.interrupted = true
         let pending = playback
@@ -805,6 +809,7 @@ public final class SessionController: ObservableObject {
             }
             reply = pendingReply
             response = ResponseAccumulator()
+            historyFullPending = false
             state = .waiting
             try await transport.send(text: String(decoding: data, as: UTF8.self))
         } catch {
@@ -824,6 +829,13 @@ public final class SessionController: ObservableObject {
                 while !Task.isCancelled {
                     let frame = try await transport.receive()
                     guard let self, self.connectionID == connection, !Task.isCancelled else { return }
+                    // A spoken reply that could not be stored: no reconnect when the server closes,
+                    // and the conversation ends once the reply has finished playing.
+                    if self.response.finishedReply, (try? self.response.consume(frame)) == .historyFull {
+                        self.transport.onDisconnect = nil
+                        if let reply = self.reply, !reply.interrupted { self.historyFullPending = true } else { self.historyFull() }
+                        return
+                    }
                     // Frames are valid while waiting for the reply and while it is still arriving.
                     guard let reply = self.reply, !reply.networkFinished,
                           reply.interrupted || self.state == .waiting || self.state == .playing else {
@@ -1013,6 +1025,7 @@ public final class SessionController: ObservableObject {
         recognition.cancel()
         heldText = nil
         clearReply()
+        historyFullPending = false
         retryTimer.cancel()
         reconnectWindowID = nil
         isConversationActive = false
@@ -1072,7 +1085,6 @@ public final class SessionController: ObservableObject {
     /// Invalidate before stop/cancel, which may synchronously deliver callbacks.
     private func clearReply() {
         reply = nil
-        response = ResponseAccumulator()
         let pending = playback
         playback = nil
         pending?.cancel()
@@ -1106,6 +1118,7 @@ public final class SessionController: ObservableObject {
                 guard self.reply?.networkFinished == true, self.reply?.playerDrained == true else { return }
                 self.playback = nil
                 self.clearReply()
+                if self.historyFullPending { return self.historyFull() }
                 if let capture = self.overlapCaptureID, capture == self.captureID {
                     // The listening already running becomes the next turn, without a restart.
                     self.overlapCaptureID = nil
