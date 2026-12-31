@@ -13,6 +13,7 @@ public enum SessionError: Error, Equatable {
     case sendFailed
     case playbackFailed
     case historyFull
+    case replyCutShort
 
     /// Text for the phone screen.
     public var phoneText: String {
@@ -29,6 +30,7 @@ public enum SessionError: Error, Equatable {
         case .sendFailed: return "Sending to the server failed."
         case .playbackFailed: return "Audio playback failed."
         case .historyFull: return "Conversation history is full."
+        case .replyCutShort: return "The reply was cut short."
         }
     }
 
@@ -45,6 +47,7 @@ public enum SessionError: Error, Equatable {
         case .sendFailed: return "Sending to your server failed."
         case .playbackFailed: return "The reply could not be played."
         case .historyFull: return "Conversation history is full."
+        case .replyCutShort: return "The reply was cut short."
         }
     }
 }

@@ -109,13 +109,15 @@ final class ConversationTests: XCTestCase {
             for word in ["first", "second"] {
                 try await wire.send(self.userText(" \(word) \n"))
                 let text = try await wire.next()
-                XCTAssertEqual(text["type"] as? String, "agent.text")
+                XCTAssertEqual(text["type"] as? String, "agent.sentence")
+                XCTAssertEqual(text["index"] as? Int, 0)
                 XCTAssertEqual(text["text"] as? String, "You said: \(word)")
                 var reconstructed = Data()
                 for sequence in 0..<3 {
                     let frame = try await wire.next()
                     XCTAssertEqual(frame["type"] as? String, "agent.audio")
                     XCTAssertEqual(frame["sequence"] as? Int, sequence)
+                    XCTAssertEqual(frame["sentence"] as? Int, 0)
                     let chunk = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(frame["data"] as? String)))
                     XCTAssertLessThanOrEqual(chunk.count, 16384)
                     XCTAssertTrue(chunk.count.isMultiple(of: 2))
@@ -125,6 +127,7 @@ final class ConversationTests: XCTestCase {
                 let done = try await wire.next()
                 XCTAssertEqual(done["type"] as? String, "agent.done")
                 XCTAssertEqual(done["chunks"] as? Int, 3)
+                XCTAssertEqual(done["sentences"] as? Int, 1)
             }
         }
     }
@@ -138,16 +141,18 @@ final class ConversationTests: XCTestCase {
                 let wire = try await WireClient.connect(socket)
                 try await wire.send(self.userText("fixture"))
                 let text = try await wire.next()
-                XCTAssertEqual(text["type"] as? String, "agent.text")
+                XCTAssertEqual(text["type"] as? String, "agent.sentence")
                 var bytes = 0, chunks = 0
                 while true {
                     let frame = try await wire.next()
                     if frame["type"] as? String == "agent.done" {
                         XCTAssertEqual(frame["chunks"] as? Int, chunks)
+                        XCTAssertEqual(frame["sentences"] as? Int, 1)
                         break
                     }
                     XCTAssertEqual(frame["type"] as? String, "agent.audio")
                     XCTAssertEqual(frame["sequence"] as? Int, chunks)
+                    XCTAssertEqual(frame["sentence"] as? Int, 0)
                     let pcm = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(frame["data"] as? String)))
                     XCTAssertFalse(pcm.isEmpty)
                     XCTAssertTrue(pcm.count.isMultiple(of: 2))
@@ -179,12 +184,13 @@ final class ConversationTests: XCTestCase {
             let wire = try await WireClient.connect(socket)
             try await wire.send(self.userText("hi"))
             let text = try await wire.next()
-            XCTAssertEqual(text["type"] as? String, "agent.text")
+            XCTAssertEqual(text["type"] as? String, "agent.sentence")
             feed.yield(Data(repeating: 1, count: 100))
             // Synthesis has not finished, yet the first frame arrives.
             let first = try await wire.next()
             XCTAssertEqual(first["type"] as? String, "agent.audio")
             XCTAssertEqual(first["sequence"] as? Int, 0)
+            XCTAssertEqual(first["sentence"] as? Int, 0)
             XCTAssertEqual(Data(base64Encoded: try XCTUnwrap(first["data"] as? String)), Data(repeating: 1, count: 100))
             // A piece may split a 16-bit sample: the odd byte joins the next piece.
             feed.yield(Data([5]))
@@ -196,10 +202,11 @@ final class ConversationTests: XCTestCase {
             let done = try await wire.next()
             XCTAssertEqual(done["type"] as? String, "agent.done")
             XCTAssertEqual(done["chunks"] as? Int, 2)
+            XCTAssertEqual(done["sentences"] as? Int, 1)
             // The connection takes a second turn.
             try await wire.send(self.userText("again"))
             let again = try await wire.next()
-            XCTAssertEqual(again["type"] as? String, "agent.text")
+            XCTAssertEqual(again["type"] as? String, "agent.sentence")
         }
     }
 
@@ -221,11 +228,12 @@ final class ConversationTests: XCTestCase {
                 let wire = try await WireClient.connect(socket)
                 try await wire.send(self.userText("test"))
                 var audioFrames = 0, audioBytes = 0
-                var sawDone = false
+                var sawDone = false, sawFailed = false
                 do {
                     while true {
                         let frame = try await wire.next()
                         if frame["type"] as? String == "agent.done" { sawDone = true }
+                        if frame["type"] as? String == "agent.failed" { sawFailed = true }
                         if frame["type"] as? String == "agent.audio" {
                             audioFrames += 1
                             audioBytes += try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(frame["data"] as? String))).count
@@ -234,10 +242,83 @@ final class ConversationTests: XCTestCase {
                 } catch {}  // The connection closed.
                 if failure == .thrown { XCTAssertGreaterThan(audioFrames, 0) }
                 XCTAssertFalse(sawDone, "\(failure) must not complete the turn")
+                XCTAssertTrue(sawFailed, "\(failure) after audio says the reply was cut short")
                 XCTAssertEqual(wire.closeCode, .unexpectedServerError, "Partial source/output failures are 1011")
                 XCTAssertLessThanOrEqual(audioFrames, ConversationProtocol.maxAudioBytes / ConversationProtocol.maxChunkBytes)
                 XCTAssertLessThanOrEqual(audioBytes, ConversationProtocol.maxAudioBytes)
             }
+        }
+    }
+
+    private struct TwoSentenceAgent: Agent {
+        func reply(to history: [ChatMessage]) async throws -> String { "One. Two." }
+    }
+
+    private actor Requests {
+        var texts: [String] = []
+        func add(_ text: String) { texts.append(text) }
+    }
+
+    func testFirstSentenceAudioIsSentBeforeSecondIsSynthesized() async throws {
+        let requests = Requests()
+        // Sentence one stays open until the phone has its audio, so the check below cannot race.
+        let (first, feedFirst) = AsyncThrowingStream<Data, Error>.makeStream()
+        let (second, feed) = AsyncThrowingStream<Data, Error>.makeStream()
+        try await withServer(agent: TwoSentenceAgent(), stream: { text in
+            await requests.add(text)
+            return text == "One." ? first : second
+        }) { socket in
+            let wire = try await WireClient.connect(socket)
+            try await wire.send(self.userText("hi"))
+            feedFirst.yield(Data([1, 2]))
+            let sentence = try await wire.next()
+            XCTAssertEqual(sentence as NSDictionary, ["type": "agent.sentence", "index": 0, "text": "One."])
+            let audio = try await wire.next()
+            XCTAssertEqual(audio["type"] as? String, "agent.audio")
+            XCTAssertEqual(audio["sequence"] as? Int, 0)
+            XCTAssertEqual(audio["sentence"] as? Int, 0)
+            let requested = await requests.texts
+            XCTAssertEqual(requested, ["One."], "Sentence two is not synthesized before sentence one's audio is sent")
+            feedFirst.finish()
+            let next = try await wire.next()
+            XCTAssertEqual(next as NSDictionary, ["type": "agent.sentence", "index": 1, "text": "Two."])
+            feed.yield(Data([3, 4]))
+            feed.finish()
+            let audio2 = try await wire.next()
+            XCTAssertEqual(audio2["sequence"] as? Int, 1)
+            XCTAssertEqual(audio2["sentence"] as? Int, 1)
+            XCTAssertEqual(Data(base64Encoded: try XCTUnwrap(audio2["data"] as? String)), Data([3, 4]))
+            let done = try await wire.next()
+            XCTAssertEqual(done as NSDictionary, ["type": "agent.done", "sentences": 2, "chunks": 2])
+            let all = await requests.texts
+            XCTAssertEqual(all, ["One.", "Two."])
+        }
+    }
+
+    func testMidReplySpeechFailureSendsAgentFailed() async throws {
+        try await withServer(agent: TwoSentenceAgent(), stream: { text in
+            AsyncThrowingStream { continuation in
+                if text == "One." {
+                    continuation.yield(Data([1, 2]))
+                    continuation.finish()
+                } else {
+                    continuation.finish(throwing: SpeechError.http(status: 500))
+                }
+            }
+        }) { socket in
+            let wire = try await WireClient.connect(socket)
+            try await wire.send(self.userText("hi"))
+            var types: [String] = []
+            do {
+                while true {
+                    let frame = try await wire.next()
+                    let type = try XCTUnwrap(frame["type"] as? String)
+                    types.append(type)
+                    if type == "agent.failed" { XCTAssertEqual(frame as NSDictionary, ["type": "agent.failed"]) }
+                }
+            } catch {}  // The connection closed.
+            XCTAssertEqual(types, ["agent.sentence", "agent.audio", "agent.sentence", "agent.failed"])
+            XCTAssertEqual(wire.closeCode, .unexpectedServerError)
         }
     }
 
@@ -300,11 +381,11 @@ final class ConversationTests: XCTestCase {
                 try await wire.send(self.userText("fixture"))
                 let textAttempt = await writes.next()
                 let text = try XCTUnwrap(textAttempt)
-                XCTAssertEqual(try text.object()["type"] as? String, "agent.text")
+                XCTAssertEqual(try text.object()["type"] as? String, "agent.sentence")
                 XCTAssertEqual(source.calls, turn - 1, "Synthesis waits for the text write")
                 text.gate.succeed(())
                 let receivedText = try await wire.next()
-                XCTAssertEqual(receivedText["type"] as? String, "agent.text")
+                XCTAssertEqual(receivedText["type"] as? String, "agent.sentence")
 
                 let firstAttempt = await writes.next()
                 let first = try XCTUnwrap(firstAttempt)
@@ -328,6 +409,7 @@ final class ConversationTests: XCTestCase {
                 let done = try XCTUnwrap(doneAttempt)
                 XCTAssertEqual(try done.object()["type"] as? String, "agent.done")
                 XCTAssertEqual(try done.object()["chunks"] as? Int, 2)
+                XCTAssertEqual(try done.object()["sentences"] as? Int, 1)
                 XCTAssertEqual(source.completed, turn)
                 done.gate.succeed(())
                 let receivedDone = try await wire.next()
@@ -466,7 +548,7 @@ final class ConversationTests: XCTestCase {
                 socket.onText { socket, text in
                     do {
                         let frame = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
-                        if frame["type"] as? String == "agent.text" {
+                        if frame["type"] as? String == "agent.sentence" {
                             XCTAssertEqual(frame["text"] as? String, "You said: é")
                         }
                         if frame["type"] as? String == "agent.done" {
@@ -518,7 +600,7 @@ final class ConversationTests: XCTestCase {
             try await withServer(synthesize: synthesize) { socket in
                 try await socket.send(.string(self.userText("test")))
                 let text = try await self.receive(socket)
-                XCTAssertEqual(text["type"] as? String, "agent.text")
+                XCTAssertEqual(text["type"] as? String, "agent.sentence")
                 await self.assertClosed(socket)
                 XCTAssertEqual(socket.closeCode, .internalServerError, "Server-side speech failure closes with 1011")
             }
@@ -537,7 +619,7 @@ final class ConversationTests: XCTestCase {
         }) { socket in
             try await socket.send(.string(self.userText("one")))
             _ = try await self.receive(socket)
-            // Synthesis starts once the turn is stored, just after agent.text.
+            // Synthesis starts once the turn is stored, just after the first agent.sentence.
             await self.fulfillment(of: [started], timeout: 3)
             try await socket.send(.string(self.userText("two")))
             await self.assertClosed(socket)
@@ -594,6 +676,7 @@ final class ConversationTests: XCTestCase {
                     let frame = try await self.receive(socket)
                     if frame["type"] as? String == "agent.done" {
                         XCTAssertEqual(frame["chunks"] as? Int, count)
+                        XCTAssertEqual(frame["sentences"] as? Int, 1)
                         break
                     }
                     XCTAssertEqual(frame["type"] as? String, "agent.audio")
@@ -628,7 +711,7 @@ final class ConversationTests: XCTestCase {
                 source.start = start
                 try await wire.send(self.userText("Testing one two three."))
                 let reply = try await wire.next()
-                XCTAssertEqual(reply["type"] as? String, "agent.text")
+                XCTAssertEqual(reply["type"] as? String, "agent.sentence")
                 var firstChunk: Duration?
                 var bytes = 0, chunks = 0
                 var nonSilent = false
@@ -636,10 +719,12 @@ final class ConversationTests: XCTestCase {
                     let frame = try await wire.next()
                     if frame["type"] as? String == "agent.done" {
                         XCTAssertEqual(frame["chunks"] as? Int, chunks)
+                        XCTAssertEqual(frame["sentences"] as? Int, 1)
                         break
                     }
                     XCTAssertEqual(frame["type"] as? String, "agent.audio")
                     XCTAssertEqual(frame["sequence"] as? Int, chunks)
+                    XCTAssertEqual(frame["sentence"] as? Int, 0)
                     if firstChunk == nil { firstChunk = ContinuousClock.now - start }
                     let chunk = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(frame["data"] as? String)))
                     XCTAssertFalse(chunk.isEmpty)

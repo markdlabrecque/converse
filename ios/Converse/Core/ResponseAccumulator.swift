@@ -7,16 +7,19 @@ public enum ResponseError: Error { case invalid }
 
 /// What one valid frame means. Audio is handed on as it arrives, not kept.
 enum ResponseEvent: Equatable {
-    case text
+    case sentence
     case audio(Data)
     case done
+    /// Speech failed after some of the reply's audio was sent: the reply was cut short.
+    case failed
     case historyFull
 }
 
 /// Validates the frames of a single response, in order. Holds counts only, never audio.
 /// Discarded on completion or disconnect.
 struct ResponseAccumulator {
-    private var hasText = false
+    private var sentences = 0
+    private var chunksInSentence = 0
     private var chunks = 0
     private var audioBytes = 0
     private var completed = false
@@ -27,31 +30,42 @@ struct ResponseAccumulator {
         }
         let message = try JSONDecoder().decode(Message.self, from: Data(text.utf8))
         switch message.type {
-        case "agent.text":
-            guard !hasText, message.keys == ["type", "text"],
-                  let text = message.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        case "agent.sentence":
+            // Each sentence follows the previous one's audio.
+            guard message.keys == ["type", "index", "text"], message.index == sentences,
+                  sentences == 0 || chunksInSentence > 0,
+                  let text = message.text, text.utf8.count <= 4096,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw ResponseError.invalid
             }
-            hasText = true
-            return .text
+            sentences += 1
+            chunksInSentence = 0
+            return .sentence
         case "history.full":
-            guard !hasText, chunks == 0, message.keys == ["type"] else { throw ResponseError.invalid }
+            guard sentences == 0, message.keys == ["type"] else { throw ResponseError.invalid }
             completed = true
             return .historyFull
         case "agent.audio":
-            guard hasText, message.keys == ["type", "sequence", "data"],
-                  message.sequence == chunks, let encoded = message.data,
+            guard sentences > 0, message.keys == ["type", "sequence", "sentence", "data"],
+                  message.sentence == sentences - 1, message.sequence == chunks, let encoded = message.data,
                   let data = Data(base64Encoded: encoded), !data.isEmpty,
                   data.count <= 16384, data.count.isMultiple(of: 2),
                   audioBytes + data.count <= 8 * 1024 * 1024 else { throw ResponseError.invalid }
             audioBytes += data.count
             chunks += 1
+            chunksInSentence += 1
             return .audio(data)
         case "agent.done":
-            guard hasText, message.keys == ["type", "chunks"],
-                  message.chunks == chunks, chunks > 0 else { throw ResponseError.invalid }
+            guard sentences > 0, message.keys == ["type", "sentences", "chunks"],
+                  message.sentences == sentences, message.chunks == chunks, chunksInSentence > 0 else {
+                throw ResponseError.invalid
+            }
             completed = true
             return .done
+        case "agent.failed":
+            guard chunks > 0, message.keys == ["type"] else { throw ResponseError.invalid }
+            completed = true
+            return .failed
         default: throw ResponseError.invalid
         }
     }
@@ -62,6 +76,9 @@ struct ResponseAccumulator {
         let data: String?
         let sequence: Int?
         let chunks: Int?
+        let index: Int?
+        let sentence: Int?
+        let sentences: Int?
         let keys: Set<String>
         private struct Key: CodingKey {
             let stringValue: String
@@ -77,6 +94,9 @@ struct ResponseAccumulator {
             data = try container.decodeIfPresent(String.self, forKey: Key(stringValue: "data")!)
             sequence = try container.decodeIfPresent(Int.self, forKey: Key(stringValue: "sequence")!)
             chunks = try container.decodeIfPresent(Int.self, forKey: Key(stringValue: "chunks")!)
+            index = try container.decodeIfPresent(Int.self, forKey: Key(stringValue: "index")!)
+            sentence = try container.decodeIfPresent(Int.self, forKey: Key(stringValue: "sentence")!)
+            sentences = try container.decodeIfPresent(Int.self, forKey: Key(stringValue: "sentences")!)
         }
     }
 }

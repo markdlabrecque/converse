@@ -368,10 +368,10 @@ private final class LocalWebSocketServer: @unchecked Sendable {
                 guard length <= 125, bytes.count >= header + length else { break }
                 if bytes[0] & 0x0f == 1, self.mode == .reply {
                     let messages = [
-                        #"{"type":"agent.text","text":"x"}"#,
-                        #"{"type":"agent.audio","sequence":0,"data":"AQI="}"#,
-                        #"{"type":"agent.audio","sequence":1,"data":"AwQ="}"#,
-                        #"{"type":"agent.done","chunks":2}"#
+                        #"{"type":"agent.sentence","index":0,"text":"x"}"#,
+                        #"{"type":"agent.audio","sequence":0,"sentence":0,"data":"AQI="}"#,
+                        #"{"type":"agent.audio","sequence":1,"sentence":0,"data":"AwQ="}"#,
+                        #"{"type":"agent.done","sentences":1,"chunks":2}"#
                     ]
                     for message in messages {
                         let payload = Array(message.utf8)

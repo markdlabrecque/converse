@@ -92,7 +92,7 @@ A turn can finish successfully, fail or be stopped. Stopping playback is not suc
 
 ## A reply has several completion boundaries
 
-The agent produces its complete reply text before speech synthesis begins. Text generation is not streamed. Kokoro can produce reply audio incrementally, and the iPhone can receive audio while playing earlier audio. The macOS speech adapter still buffers its synthesis internally.
+The agent produces its complete reply text before speech synthesis begins. Text generation is not streamed. The server splits the reply into sentences (at line breaks, and at `.`, `!` or `?` followed by whitespace and an uppercase letter or digit) and speaks them in order: each sentence is sent as `agent.sentence`, then synthesized and its audio sent, before the next sentence is synthesized. Speech can start once the first sentence is synthesized. Kokoro can produce reply audio incrementally, and the iPhone can receive audio while playing earlier audio. The macOS speech adapter still buffers its synthesis internally.
 
 Keep these boundaries distinct:
 
@@ -100,17 +100,17 @@ Keep these boundaries distinct:
 | --- | --- | --- |
 | Reply text generated | The agent has supplied the answer's text | Audio generation, delivery or playback |
 | Synthesis EOF | The server has consumed the audio source successfully | That the phone received or played every sample |
-| Reply delivery complete | The phone validated `agent.done` against the received audio sequence and count | That queued audio has played |
+| Reply delivery complete | The phone validated `agent.done {sentences, chunks}` against the received sentences, audio sequence and count | That queued audio has played |
 | Playback drained | All scheduled audio has received the player's played-back completion callbacks | Successful delivery if EOF is still unvalidated; independent proof of audible speaker output |
 | Successful turn completion | Delivery is validated and playback is drained for the same current reply | Physical-device acceptance or proof that speech was intelligible |
 
-Listening resumes only after successful turn completion, and only while the conversation is still active. Empty playback buffers before delivery completes mean an underrun, not the end of a turn. Later audio belongs to the same reply; it is not a new turn.
+Listening resumes only after successful turn completion, and only while the conversation is still active. Empty playback buffers before delivery completes mean an underrun, not the end of a turn. Later audio belongs to the same reply; it is not a new turn. If speech synthesis fails after some of the reply's audio was sent, the server sends `agent.failed` and closes the connection; the phone stops playback, says "The reply was cut short", does not reconnect, and ends the conversation as failed.
 
 Playback-start notification means the player node started. It is not a claim that the first sound physically reached the user's ears. Multiple network frames are likewise not proof of early audible playback.
 
 ## Conversation history is context, not a hearing record
 
-The server asks the agent for a reply using the phone's stored history plus the user's accepted text. It stores the user text and the reply text together once the reply text has been sent to the phone, before speech synthesis and playback finish. It does not wait for confirmation that the user heard the answer. A turn interrupted before the reply text is sent stores nothing.
+The server asks the agent for a reply using the phone's stored history plus the user's accepted text. It stores the user text and the whole reply text together once the reply's first sentence has been sent to the phone, before speech synthesis and playback finish. It does not wait for confirmation that the user heard the answer. A turn interrupted before the first sentence is sent stores nothing.
 
 Consequently, a reply stopped after delivery can remain in history even though the user did not hear all of it. Any later conversation from the same phone, in this session or a later one, can use that reply as context. There is no heard/unheard flag or completed-turn ledger in the current model.
 

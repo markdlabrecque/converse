@@ -113,7 +113,7 @@ final class ConnectionLifecycleTests: XCTestCase {
                             XCTFail("Cancelled/failed consumer must not pull the next source piece")
                             try await consume(Data([3, 4]))
                         }, sendFrame: { frame in
-                            if frame.contains("agent.text") {
+                            if frame.contains("agent.sentence") {
                                 let sent = socket.eventLoop.makePromise(of: Void.self)
                                 socket.send(frame, promise: sent)
                                 return sent.futureResult
@@ -216,7 +216,7 @@ final class ConnectionLifecycleTests: XCTestCase {
                 try peer.send(text: "{", fin: false)
                 try peer.send(text: "}", opcode: 0, masked: !unmasked, reserved: unmasked ? 0 : 0x40)
                 let close = try peer.receiveFrame()
-                XCTAssertEqual(close.opcode, 8, "Invalid wire metadata must not produce agent.text")
+                XCTAssertEqual(close.opcode, 8, "Invalid wire metadata must not produce agent.sentence")
                 XCTAssertEqual(close.payload, Data([3, 234])) // 1002
                 XCTAssertEqual(try peer.read(upTo: 1).count, 0)
             }

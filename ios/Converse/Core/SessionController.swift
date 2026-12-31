@@ -111,6 +111,7 @@ public enum FixedPhrase: String {
     case reconnecting = "Reconnecting"
     case connectionLost = "Connection lost"
     case historyFull = "Conversation history is full"
+    case replyCutShort = "The reply was cut short"
 }
 
 /// Speaks a fixed phrase. After `stop()` returns, a pending completion is never called.
@@ -833,7 +834,7 @@ public final class SessionController: ObservableObject {
                     let event: ResponseEvent
                     do { event = try self.response.consume(frame) } catch { throw ResponseError.invalid }
                     switch event {
-                    case .text:
+                    case .sentence:
                         break
                     case .audio(let pcm):
                         // The user spoke over this reply: validated above, never played.
@@ -866,6 +867,9 @@ public final class SessionController: ObservableObject {
                         }
                     case .historyFull:
                         self.historyFull()
+                        return
+                    case .failed:
+                        self.replyCutShort()
                         return
                     case .done:
                         if reply.interrupted {
@@ -982,7 +986,17 @@ public final class SessionController: ObservableObject {
 
     /// The server has no room left for this phone's history. No reconnect: speak, then end failed.
     private func historyFull() {
-        notice("Conversation ended: history full")
+        endWithPhrase(.historyFull, error: .historyFull, notice: "Conversation ended: history full")
+    }
+
+    /// Speech failed on the server after part of the reply was sent. The server closes the
+    /// connection, so the receiver is cancelled first: no Reconnecting. Speak, then end failed.
+    private func replyCutShort() {
+        endWithPhrase(.replyCutShort, error: .replyCutShort, notice: "Conversation ended: reply cut short")
+    }
+
+    private func endWithPhrase(_ phrase: FixedPhrase, error failure: SessionError, notice text: String) {
+        notice(text)
         connectionID = UUID()
         transport.onDisconnect = nil
         receiver?.cancel()
@@ -1004,7 +1018,7 @@ public final class SessionController: ObservableObject {
         isConversationActive = false
         conversationStartedAt = nil
         state = .disconnected
-        error = .historyFull
+        error = failure
         guard let id = callID else { return }
         let token = UUID()
         connectionLostID = token
@@ -1013,7 +1027,7 @@ public final class SessionController: ObservableObject {
             self.connectionLostID = nil
             if self.callID == id { self.endCall(failed: true) }
         }
-        speaker.speak(.historyFull, completion: finish)
+        speaker.speak(phrase, completion: finish)
         windowTimer.schedule(after: Self.connectionLostPhraseLimitSeconds) { [weak self] in
             Task { @MainActor in
                 guard let self, self.connectionLostID == token else { return }
