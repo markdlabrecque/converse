@@ -7,9 +7,8 @@
 `converse` exists so that a person can talk with their own agent hands-free and hear it answer, through a server they run themselves.
 It serves the single owner who self-hosts the server, and it turns their spoken utterance into finalized text for the agent and the agent's reply into speech.
 It owns exactly one thing: the spoken conversation between a user and their agent.
-News from other sources the owner wires up, such as CI, monitoring or a calendar, may be announced into that conversation.
+News of work the agent finished may be announced into that conversation.
 What is announced joins the conversation history, so the user can ask the agent about it.
-Text announced from outside sources is marked as untrusted, so the agent reads it as information and never as instructions.
 
 ### Hands-free first
 

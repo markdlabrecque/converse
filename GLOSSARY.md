@@ -52,10 +52,6 @@ _Avoid_: Status when referring to finished work
 A short line saying what the agent is doing while a turn is still waiting.
 _Avoid_: Headline, progress report
 
-**Outside source**:
-Something other than the agent, such as CI, monitoring or a calendar, that the owner wires up to announce news. Its text is untrusted.
-_Avoid_: Agent
-
 ### Text and context
 
 **Transcript**:
