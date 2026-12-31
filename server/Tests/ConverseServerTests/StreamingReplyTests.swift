@@ -221,9 +221,20 @@ final class StreamingReplyTests: XCTestCase {
         typealias OutboundOut = HTTPServerResponsePart
         let closed: XCTestExpectation
         init(closed: XCTestExpectation) { self.closed = closed }
+        private var post = false, servedPost = false
 
         func channelRead(context: ChannelHandlerContext, data: NIOAny) {
-            guard case .end = unwrapInboundIn(data) else { return }
+            let part = unwrapInboundIn(data)
+            if case .head(let head) = part { post = head.method == .POST }
+            guard case .end = part else { return }
+            // Like a plain chat endpoint, it has no Converse extension to discover.
+            guard post else {
+                let head = HTTPResponseHead(version: .http1_1, status: .notFound, headers: ["content-length": "0"])
+                context.write(wrapOutboundOut(.head(head)), promise: nil)
+                context.writeAndFlush(wrapOutboundOut(.end(nil)), promise: nil)
+                return
+            }
+            servedPost = true
             let head = HTTPResponseHead(version: .http1_1, status: .ok, headers: ["content-type": "text/event-stream"])
             context.write(wrapOutboundOut(.head(head)), promise: nil)
             let event = #"data: {"choices":[{"delta":{"content":"One.\n"}}]}"# + "\n\n"
@@ -231,7 +242,7 @@ final class StreamingReplyTests: XCTestCase {
         }
 
         func channelInactive(context: ChannelHandlerContext) {
-            closed.fulfill()
+            if servedPost { closed.fulfill() }
             context.fireChannelInactive()
         }
     }

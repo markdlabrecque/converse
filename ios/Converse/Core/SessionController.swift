@@ -128,6 +128,8 @@ public enum FixedPhrase: String {
 @MainActor
 public protocol PhraseSpeaker: AnyObject {
     func speak(_ phrase: FixedPhrase, completion: @escaping @MainActor () -> Void)
+    /// Speaks an agent status line with the built-in voice. Its text is never logged.
+    func speak(text: String, completion: @escaping @MainActor () -> Void)
     func stop()
 }
 
@@ -248,6 +250,10 @@ public final class SessionController: ObservableObject {
     private var heldText: String?
     /// The `user.heard` send in flight. The next `user.text` waits for it.
     private var pendingHeard: Task<Void, Never>?
+    /// An agent status line is being spoken while the reply is awaited.
+    private var statusSpeaking = false
+    /// The newest status that arrived while another was spoken; it replaces any older one.
+    private var pendingStatus: String?
 
     public init(defaults: UserDefaults = .standard, transport: ConversationTransport,
                 recognition: SpeechCapture, timer: CaptureTimer, silenceTimer: CaptureTimer,
@@ -532,6 +538,7 @@ public final class SessionController: ObservableObject {
     private func muteChanged(_ muted: Bool) {
         isMuted = muted
         if muted {
+            stopStatus()
             cancelOverlapCapture()
             // Discard a transcript held for an interrupted reply. The reply keeps draining.
             if heldText != nil {
@@ -560,7 +567,8 @@ public final class SessionController: ObservableObject {
     /// Listens during a reply. The first recognized words interrupt it (`bargeIn`).
     /// Until then it changes no state, schedules no timers and sends nothing.
     private func startOverlapCapture() async {
-        guard isConversationActive, !isMuted, state == .playing, captureID == nil else { return }
+        guard isConversationActive, !isMuted, state == .playing || (state == .waiting && statusSpeaking),
+              captureID == nil else { return }
         let id = UUID()
         captureID = id
         lastSpeechAt = nil
@@ -589,9 +597,11 @@ public final class SessionController: ObservableObject {
 
     /// The user spoke over the reply: stop playing it and make the capture the next turn.
     private func bargeIn(capture id: UUID) {
-        guard state == .playing, overlapCaptureID == id, let current = reply else { return }
+        // While waiting, only a status capture runs: speaking over a status interrupts the turn.
+        guard state == .playing || state == .waiting, overlapCaptureID == id, let current = reply else { return }
         if historyFullPending { return historyFull() }
         overlapCaptureID = nil
+        stopStatus()
         reportHeard(heardCount())
         reply?.interrupted = true
         if current.networkFinished {
@@ -898,6 +908,8 @@ public final class SessionController: ObservableObject {
                     let event: ResponseEvent
                     do { event = try self.response.consume(frame) } catch { throw ResponseError.invalid }
                     switch event {
+                    case .status(let text):
+                        self.statusReceived(text)
                     case .sentence:
                         break
                     case .audio(let pcm):
@@ -906,6 +918,8 @@ public final class SessionController: ObservableObject {
                         // The first chunk prepares the player. Its start callback marks Playing.
                         do {
                             if !reply.playerBegun {
+                                // No status is spoken once reply audio starts.
+                                self.stopStatus()
                                 self.reply?.playerBegun = true
                                 try self.player.beginStream(onStarted: { [weak self] in
                                     guard let self, self.connectionID == connection,
@@ -1169,8 +1183,51 @@ public final class SessionController: ObservableObject {
         }
     }
 
+    /// A status may be spoken only while the reply is awaited: not after its audio starts,
+    /// not once it is interrupted and not while muted.
+    private var statusAllowed: Bool {
+        guard let reply, !reply.interrupted, !reply.playerBegun else { return false }
+        return !isMuted && state == .waiting
+    }
+
+    /// A newer status replaces one not yet spoken. Listening runs while a status is spoken.
+    private func statusReceived(_ text: String) {
+        guard statusAllowed else { return }
+        if statusSpeaking {
+            pendingStatus = text
+            return
+        }
+        speakStatus(text)
+        Task { @MainActor [weak self] in await self?.startOverlapCapture() }
+    }
+
+    private func speakStatus(_ text: String) {
+        statusSpeaking = true
+        let id = reply?.id
+        speaker.speak(text: text) { [weak self] in
+            guard let self, self.statusSpeaking, self.reply?.id == id else { return }
+            self.statusSpeaking = false
+            if let next = self.pendingStatus, self.statusAllowed {
+                self.pendingStatus = nil
+                return self.speakStatus(next)
+            }
+            self.pendingStatus = nil
+            // Still waiting: stop the listening that ran for the status.
+            if self.state == .waiting { self.cancelOverlapCapture() }
+        }
+    }
+
+    /// Stops a status being spoken and drops the one waiting. Fixed phrases are left alone.
+    private func stopStatus() {
+        pendingStatus = nil
+        guard statusSpeaking else { return }
+        statusSpeaking = false
+        speaker.stop()
+    }
+
     /// Invalidate before stop/cancel, which may synchronously deliver callbacks.
     private func clearReply() {
+        stopStatus()
         reply = nil
         let pending = playback
         playback = nil

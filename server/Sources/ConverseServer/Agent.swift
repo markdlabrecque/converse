@@ -14,12 +14,29 @@ protocol Agent: Sendable {
     func reply(to history: [ChatMessage]) async throws -> String
     /// Passes the reply's text to `onText` piece by piece as it arrives; the pieces joined are the reply.
     func reply(to history: [ChatMessage], onText: (String) async throws -> Void) async throws
+    /// Whether the endpoint speaks the Converse extension (`converse.status` events).
+    func discover() async -> Bool
+    /// As `reply(to:onText:)`; with `statuses` on, also passes each valid status line to `onStatus`.
+    func reply(
+        to history: [ChatMessage], statuses: Bool,
+        onText: (String) async throws -> Void, onStatus: (String) async throws -> Void
+    ) async throws
 }
 
 extension Agent {
     /// An agent that cannot stream passes its whole reply at once.
     func reply(to history: [ChatMessage], onText: (String) async throws -> Void) async throws {
         try await onText(reply(to: history))
+    }
+
+    func discover() async -> Bool { false }
+
+    /// A plain agent sends no statuses.
+    func reply(
+        to history: [ChatMessage], statuses: Bool,
+        onText: (String) async throws -> Void, onStatus: (String) async throws -> Void
+    ) async throws {
+        try await reply(to: history, onText: onText)
     }
 }
 
@@ -79,6 +96,7 @@ struct OpenAIChatAgent: Agent {
     let config: AgentConfig
     /// Covers the whole request, body included.
     let requestTimeout: TimeAmount
+    var logger = Logger(label: "converse.agent")
 
     private struct Request: Encodable {
         struct Message: Encodable { var role: String; var content: String }
@@ -93,7 +111,39 @@ struct OpenAIChatAgent: Agent {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// `GET {base}/converse`: true only for 200 with `{"version":1}`. Logs a status code or error
+    /// type when discovery fails other than with 404, never the body.
+    func discover() async -> Bool {
+        struct Version: Decodable { let version: Int }
+        var request = HTTPClientRequest(url: config.baseURL + "/converse")
+        if let key = config.apiKey { request.headers.add(name: "authorization", value: "Bearer \(key)") }
+        do {
+            let response = try await http.execute(request, timeout: .seconds(5))
+            if response.status == .notFound { return false }
+            guard response.status == .ok else {
+                logger.warning("Converse extension discovery failed", metadata: ["status": "\(response.status.code)"])
+                return false
+            }
+            let body = try await response.body.collect(upTo: 4096)
+            guard (try? JSONDecoder().decode(Version.self, from: Data(body.readableBytesView)))?.version == 1 else {
+                logger.warning("Converse extension discovery failed", metadata: ["status": "200", "reason": "unsupported version"])
+                return false
+            }
+            return true
+        } catch {
+            logger.warning("Converse extension discovery failed", metadata: ["error": "\(type(of: error))"])
+            return false
+        }
+    }
+
     func reply(to history: [ChatMessage], onText: (String) async throws -> Void) async throws {
+        try await reply(to: history, statuses: false, onText: onText, onStatus: { _ in })
+    }
+
+    func reply(
+        to history: [ChatMessage], statuses: Bool,
+        onText: (String) async throws -> Void, onStatus: (String) async throws -> Void
+    ) async throws {
         let messages = [ChatMessage(role: .system, content: AgentConfig.systemPrompt)] + history
         var request = HTTPClientRequest(url: config.baseURL + "/chat/completions")
         request.method = .POST
@@ -113,6 +163,32 @@ struct OpenAIChatAgent: Agent {
             if !spoken { spoken = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             if !text.isEmpty { try await onText(text) }
         }
+        // The current event's `event:` field; a blank line ends the event.
+        var field = ""
+        /// Handles one line; false at `[DONE]`.
+        func handle(_ raw: ArraySlice<UInt8>) async throws -> Bool {
+            guard raw.count <= Self.maxLineBytes else { throw AgentError.badResponse("line too long") }
+            var line = raw
+            if line.last == 13 { line.removeLast() }
+            if line.isEmpty { field = ""; return true }
+            if line.starts(with: "event:".utf8) {
+                field = String(decoding: line.dropFirst(6), as: UTF8.self).trimmingCharacters(in: .whitespaces)
+                return true
+            }
+            // A status is never a chat chunk: it adds no text and is not checked for errors.
+            if field == "converse.status" {
+                guard line.starts(with: "data:".utf8) else { return true }
+                if statuses, let text = Self.status(line.dropFirst(5)) {
+                    try await onStatus(text)
+                } else {
+                    logger.info("Agent status dropped", metadata: ["bytes": "\(line.count - 5)"])
+                }
+                return true
+            }
+            guard let text = try Self.event(line) else { return false }
+            try await deliver(text)
+            return true
+        }
         if type == "text/event-stream" {
             var pending: [UInt8] = []
             body: for try await part in response.body {
@@ -120,12 +196,11 @@ struct OpenAIChatAgent: Agent {
                 while let newline = pending.firstIndex(of: 10) {
                     let line = pending[..<newline]
                     pending.removeSubrange(...newline)
-                    guard let text = try Self.event(line) else { break body }
-                    try await deliver(text)
+                    guard try await handle(line) else { break body }
                 }
                 guard pending.count <= Self.maxLineBytes else { throw AgentError.badResponse("line too long") }
             }
-            if let text = try Self.event(pending[...]) { try await deliver(text) }
+            _ = try await handle(pending[...])
         } else {
             let body: ByteBuffer
             do { body = try await response.body.collect(upTo: Self.maxBodyBytes) }
@@ -136,6 +211,15 @@ struct OpenAIChatAgent: Agent {
             try await deliver((message?["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
         }
         guard spoken else { throw AgentError.badResponse("empty reply") }
+    }
+
+    /// A `converse.status` event's text: 1 to 80 Unicode scalars, not blank; nil otherwise.
+    static func status(_ data: ArraySlice<UInt8>) -> String? {
+        struct Status: Decodable { let text: String }
+        guard let text = try? JSONDecoder().decode(Status.self, from: Data(data)).text,
+              (1...80).contains(text.unicodeScalars.count),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return text
     }
 
     /// One server-sent event line: the delta's text, "" when it carries none, nil at `[DONE]`.
