@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://converse.invalid/protocol/v1/chat-request.schema.json",
+  "title": "Chat completion request body: Converse additions",
+  "description": "Only the Converse addition is checked; the OpenAI-compatible fields are left to that API.",
+  "type": "object",
+  "properties": {
+    "converse_choice": { "type": "string", "pattern": "^[!-~]{1,64}$" }
+  }
+}

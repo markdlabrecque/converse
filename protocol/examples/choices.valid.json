@@ -1,0 +1,6 @@
+[
+  {"description":"two choices","data":{"choices":[{"id":"c1","label":"Option 1"},{"id":"c2","label":"Option 2"}],"omitted":0}},
+  {"description":"12 choices and 3 omitted","data":{"choices":[{"id":"c1","label":"Option 1"},{"id":"c2","label":"Option 2"},{"id":"c3","label":"Option 3"},{"id":"c4","label":"Option 4"},{"id":"c5","label":"Option 5"},{"id":"c6","label":"Option 6"},{"id":"c7","label":"Option 7"},{"id":"c8","label":"Option 8"},{"id":"c9","label":"Option 9"},{"id":"c10","label":"Option 10"},{"id":"c11","label":"Option 11"},{"id":"c12","label":"Option 12"}],"omitted":3}},
+  {"description":"no choices","data":{"choices":[],"omitted":0}},
+  {"description":"40-character label and 64-character id","data":{"choices":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~","label":"LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL🙂"}],"omitted":0}}
+]
