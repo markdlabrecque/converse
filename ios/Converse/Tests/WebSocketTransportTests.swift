@@ -366,7 +366,13 @@ private final class LocalWebSocketServer: @unchecked Sendable {
                 let masked = bytes[1] & 0x80 != 0
                 let header = masked ? 6 : 2
                 guard length <= 125, bytes.count >= header + length else { break }
-                if bytes[0] & 0x0f == 1, self.mode == .reply {
+                var payload = Array(bytes[header..<(header + length)])
+                if masked {
+                    for index in payload.indices { payload[index] ^= bytes[2 + index % 4] }
+                }
+                // Only a new turn gets a reply; `user.heard` is also a text frame.
+                if bytes[0] & 0x0f == 1, self.mode == .reply,
+                   String(decoding: payload, as: UTF8.self).contains("user.text") {
                     let messages = [
                         #"{"type":"agent.sentence","index":0,"text":"x"}"#,
                         #"{"type":"agent.audio","sequence":0,"sentence":0,"data":"AQI="}"#,
@@ -382,10 +388,6 @@ private final class LocalWebSocketServer: @unchecked Sendable {
                     let callback = self.onPing
                     self.onPing = nil
                     callback?()
-                    var payload = Array(bytes[header..<(header + length)])
-                    if masked {
-                        for index in payload.indices { payload[index] ^= bytes[2 + index % 4] }
-                    }
                     connection.send(content: Data([0x8a, UInt8(length)] + payload), completion: .contentProcessed { _ in })
                 }
                 bytes.removeFirst(header + length)
@@ -422,7 +424,8 @@ private final class TransportTestTimer: CaptureTimer {
 private final class TransportTestPlayer: ConversationPlayer {
     func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
                      onRouteChange: @escaping () -> Void) throws {}
-    func enqueue(pcm: Data) throws {}
+    func enqueue(pcm: Data, sentence: Int) throws {}
+    var sentencesStarted: Int { 0 }
     func endStream() async throws {}
     func stop() {}
 }
@@ -433,11 +436,14 @@ private final class GatedTransportPlayer: ConversationPlayer {
     var pending: CheckedContinuation<Void, Error>?
     var onEOF: (() -> Void)?
     private var onStarted: (() -> Void)?
+    private(set) var sentencesStarted = 0
     func beginStream(onStarted: @escaping () -> Void, onFailure: @escaping () -> Void,
                      onRouteChange: @escaping () -> Void) throws {
         self.onStarted = onStarted
+        sentencesStarted = 0
     }
-    func enqueue(pcm: Data) throws {
+    func enqueue(pcm: Data, sentence: Int) throws {
+        sentencesStarted = max(sentencesStarted, sentence + 1)
         buffers.append(pcm)
         onStarted?()
         onStarted = nil
