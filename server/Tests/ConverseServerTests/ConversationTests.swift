@@ -128,6 +128,7 @@ final class ConversationTests: XCTestCase {
                 XCTAssertEqual(done["type"] as? String, "agent.done")
                 XCTAssertEqual(done["chunks"] as? Int, 3)
                 XCTAssertEqual(done["sentences"] as? Int, 1)
+                try await wire.heard(1)
             }
         }
     }
@@ -204,6 +205,7 @@ final class ConversationTests: XCTestCase {
             XCTAssertEqual(done["chunks"] as? Int, 2)
             XCTAssertEqual(done["sentences"] as? Int, 1)
             // The connection takes a second turn.
+            try await wire.heard(1)
             try await wire.send(self.userText("again"))
             let again = try await wire.next()
             XCTAssertEqual(again["type"] as? String, "agent.sentence")
@@ -233,7 +235,10 @@ final class ConversationTests: XCTestCase {
                     while true {
                         let frame = try await wire.next()
                         if frame["type"] as? String == "agent.done" { sawDone = true }
-                        if frame["type"] as? String == "agent.failed" { sawFailed = true }
+                        if frame["type"] as? String == "agent.failed" {
+                            sawFailed = true
+                            try await wire.heard(0)
+                        }
                         if frame["type"] as? String == "agent.audio" {
                             audioFrames += 1
                             audioBytes += try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(frame["data"] as? String))).count
@@ -314,7 +319,10 @@ final class ConversationTests: XCTestCase {
                     let frame = try await wire.next()
                     let type = try XCTUnwrap(frame["type"] as? String)
                     types.append(type)
-                    if type == "agent.failed" { XCTAssertEqual(frame as NSDictionary, ["type": "agent.failed"]) }
+                    if type == "agent.failed" {
+                        XCTAssertEqual(frame as NSDictionary, ["type": "agent.failed"])
+                        try await wire.heard(1)
+                    }
                 }
             } catch {}  // The connection closed.
             XCTAssertEqual(types, ["agent.sentence", "agent.audio", "agent.sentence", "agent.failed"])
@@ -414,6 +422,7 @@ final class ConversationTests: XCTestCase {
                 done.gate.succeed(())
                 let receivedDone = try await wire.next()
                 XCTAssertEqual(receivedDone["type"] as? String, "agent.done")
+                try await wire.heard(1)
             }
         } catch {
             await app.server.shutdown()
@@ -582,6 +591,7 @@ final class ConversationTests: XCTestCase {
                 try await socket.send(.string(self.userText(word)))
                 _ = try await self.receive(socket)
                 while try await self.receive(socket)["type"] as? String != "agent.done" {}
+                try await socket.send(.string(heardFrame(1)))
             }
             XCTAssertEqual(recorder.seen[1].map(\.content), ["one", "reply 1", "two"])
             XCTAssertEqual(recorder.seen[1].map(\.role), [.user, .assistant, .user])
@@ -878,6 +888,9 @@ final class WireClient {
 
     func send(_ text: String) async throws { try await socket.send(text) }
 
+    /// Reports how many sentences of the reply were heard.
+    func heard(_ sentences: Int) async throws { try await send(heardFrame(sentences)) }
+
     func close() { socket.close(code: .goingAway, promise: nil) }
 
     func next() async throws -> [String: Any] {
@@ -887,3 +900,6 @@ final class WireClient {
 
     deinit { socket.close(code: .normalClosure, promise: nil) }
 }
+
+/// A `user.heard` frame.
+func heardFrame(_ sentences: Int) -> String { #"{"type":"user.heard","sentences":\#(sentences)}"# }

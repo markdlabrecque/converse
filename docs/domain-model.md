@@ -104,15 +104,15 @@ Keep these boundaries distinct:
 | Playback drained | All scheduled audio has received the player's played-back completion callbacks | Successful delivery if EOF is still unvalidated; independent proof of audible speaker output |
 | Successful turn completion | Delivery is validated and playback is drained for the same current reply | Physical-device acceptance or proof that speech was intelligible |
 
-Listening resumes only after successful turn completion, and only while the conversation is still active. Empty playback buffers before delivery completes mean an underrun, not the end of a turn. Later audio belongs to the same reply; it is not a new turn. If the agent or speech synthesis fails after some of the reply's audio was sent, the server sends `agent.failed` and closes the connection; the phone stops playback, says "The reply was cut short", does not reconnect, and ends the conversation as failed.
+Listening resumes only after successful turn completion, and only while the conversation is still active. Empty playback buffers before delivery completes mean an underrun, not the end of a turn. Later audio belongs to the same reply; it is not a new turn. If the agent or speech synthesis fails after some of the reply's audio was sent, the server sends `agent.failed`, stores what the phone reports it heard, and closes the connection; the phone stops playback, says "The reply was cut short", does not reconnect, and ends the conversation as failed.
 
 Playback-start notification means the player node started. It is not a claim that the first sound physically reached the user's ears. Multiple network frames are likewise not proof of early audible playback.
 
 ## Conversation history is context, not a hearing record
 
-The server asks the agent for a reply using the phone's stored history plus the user's accepted text. It stores the user text and the whole reply text together once the whole reply has arrived and been spoken, just before it sends `agent.done`. It does not wait for confirmation that the user heard the answer. A turn interrupted earlier, even partway through a spoken reply, stores nothing.
+The server asks the agent for a reply using the phone's stored history plus the user's accepted text. It stores the turn when the phone sends its heard report, `user.heard {sentences}`: the agent's whole text if every sentence of a complete reply was heard, otherwise the heard sentences as spoken, marked `[cut off]`. A sentence that started playing counts as heard. A report that arrives while the reply is still being generated cancels the agent request. A connection lost or replaced before the report stores nothing.
 
-Consequently, a reply stopped after `agent.done` but before playback drains can remain in history even though the user did not hear all of it. Any later conversation from the same phone, in this session or a later one, can use that reply as context. There is no heard/unheard flag or completed-turn ledger in the current model.
+The count is the phone's account of playback, not proof that the user listened. The iPhone app does not send the report yet (markdlabrecque/converse#162).
 
 History belongs to the phone, not to a connection. The server keeps it as message text on its own disk, one file per phone identifier, across disconnects and restarts. It is never trimmed or summarized: once storing a turn would pass the configured cap, the server stores nothing and the phone hears that the history is full. If only the reply passes the cap, it is still spoken first. Only the server's `delete-history` command removes it. A newer connection from the same phone replaces the older one. Audio is never stored.
 
@@ -140,9 +140,9 @@ These are model expectations and code-derived behavior, not a new record of exec
 | A final transcript contains a recognition mistake | It is still finalized text; finalization is not a guarantee of linguistic accuracy |
 | The server or audio source fails after some speech was delivered | The turn fails; partial speech is not successful completion and no automatic voice fallback is allowed |
 | A callback from a stopped reply arrives after another reply starts | It belongs to the old interaction and must not complete the new turn or restart listening |
-| The user disconnects and manually connects again | A new session begins and continues the phone's stored history; unfinished turns were not stored and are not resumed |
+| The user disconnects and manually connects again | A new session begins and continues the phone's stored history; turns without a heard report were not stored, and none are resumed |
 | Storing a turn would pass the history cap | Nothing is stored. If the user text alone passes it, the agent is not asked; if the reply passes it, the reply is still spoken and `history.full` follows `agent.done`. The server then closes, and after any reply has played the conversation ends as failed until the history is deleted on the server |
-| The same phone connects again while an older connection is open | The newer connection replaces the older one, whose unfinished turn stores nothing |
+| The same phone connects again while an older connection is open | The newer connection replaces the older one, whose turn stores nothing unless its heard report had already arrived |
 
 ## Mapping the language to the code
 
