@@ -296,11 +296,11 @@ final class HistoryTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
     }
 
-    /// One whole turn: agent.text, then audio, then agent.done.
+    /// One whole turn: agent.sentence, then audio, then agent.done.
     private func turn(_ socket: TestWebSocket, _ text: String) async throws {
         try await socket.send(.string(Self.userText(text)))
         let text = try await frame(socket)
-        XCTAssertEqual(text["type"] as? String, "agent.text")
+        XCTAssertEqual(text["type"] as? String, "agent.sentence")
         while try await frame(socket)["type"] as? String != "agent.done" {}
     }
 

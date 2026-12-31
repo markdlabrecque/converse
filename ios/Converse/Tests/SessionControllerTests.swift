@@ -132,6 +132,30 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(call.ends, [.init(id: id, failed: true)])
     }
 
+    func testMidReplySpeechFailureSaysReplyWasCutShortAndEndsFailed() async throws {
+        makeSession()
+        await startActive()
+        let id = call.id(0)
+        try await startReply()
+        transport.frames.append(.string(#"{"type":"agent.failed"}"#))
+        try await waitUntil("reply cut short") { self.session.error == .replyCutShort }
+        await settle()
+        XCTAssertEqual(speaker.phrases, [.replyCutShort])
+        XCTAssertEqual(FixedPhrase.replyCutShort.rawValue, "The reply was cut short")
+        XCTAssertEqual(session.state, .disconnected)
+        XCTAssertFalse(session.isConversationActive)
+        XCTAssertNil(retry.action)
+        XCTAssertFalse(speaker.phrases.contains(.reconnecting))
+        XCTAssertGreaterThan(player.stops, 0, "Queued audio stops before the phrase")
+        XCTAssertTrue(call.ends.isEmpty)
+        speaker.finishSpeaking()
+        XCTAssertEqual(call.ends, [.init(id: id, failed: true)])
+        window.fire()
+        await settle()
+        XCTAssertEqual(call.ends.count, 1)
+        XCTAssertEqual(transport.connects, 1)
+    }
+
     func testURLPersistsAndDefaultIsExample() async {
         makeSession()
         XCTAssertEqual(session.serverURL, SessionController.exampleURL)
@@ -1307,10 +1331,10 @@ final class SessionControllerTests: XCTestCase {
     private func startReply(done: Bool = false) async throws {
         await session.submitCapture()
         transport.frames = [
-            .string(#"{"type":"agent.text","text":"hi"}"#),
-            .string(#"{"type":"agent.audio","sequence":0,"data":"AAA="}"#),
+            .string(#"{"type":"agent.sentence","index":0,"text":"hi"}"#),
+            .string(#"{"type":"agent.audio","sequence":0,"sentence":0,"data":"AAA="}"#),
         ]
-        if done { transport.frames.append(.string(#"{"type":"agent.done","chunks":1}"#)) }
+        if done { transport.frames.append(.string(#"{"type":"agent.done","sentences":1,"chunks":1}"#)) }
         try await waitUntil("player begun") { self.player.onStarted != nil }
     }
 
@@ -1349,9 +1373,9 @@ final class SessionControllerTests: XCTestCase {
 
     private func pushReplyFrames(audio: Int = 0, done: Bool = false) {
         for i in 0..<audio {
-            transport.frames.append(.string(#"{"type":"agent.audio","sequence":\#(i + 1),"data":"AAA="}"#))
+            transport.frames.append(.string(#"{"type":"agent.audio","sequence":\#(i + 1),"sentence":0,"data":"AAA="}"#))
         }
-        if done { transport.frames.append(.string(#"{"type":"agent.done","chunks":\#(audio + 1)}"#)) }
+        if done { transport.frames.append(.string(#"{"type":"agent.done","sentences":1,"chunks":\#(audio + 1)}"#)) }
     }
 
     func testSpeechDuringReplyStopsPlayerAndStartsListening() async throws {
@@ -1397,7 +1421,7 @@ final class SessionControllerTests: XCTestCase {
         await connect()
         await session.startConversation()
         try await bargeIn()
-        transport.frames.append(.string(#"{"type":"agent.audio","sequence":5,"data":"AAA="}"#))
+        transport.frames.append(.string(#"{"type":"agent.audio","sequence":5,"sentence":0,"data":"AAA="}"#))
         try await waitUntil("invalid frame disconnects") { self.session.state == .disconnected }
         XCTAssertNotNil(session.error?.phoneText)
     }
@@ -1583,8 +1607,8 @@ final class SessionControllerTests: XCTestCase {
         speech.text = "next"
         await session.submitCapture()
         transport.frames = [
-            .string(#"{"type":"agent.text","text":"hi"}"#),
-            .string(#"{"type":"agent.audio","sequence":0,"data":"AAA="}"#),
+            .string(#"{"type":"agent.sentence","index":0,"text":"hi"}"#),
+            .string(#"{"type":"agent.audio","sequence":0,"sentence":0,"data":"AAA="}"#),
         ]
         try await waitUntil("playback failed") { self.session.error == .playbackFailed }
         XCTAssertEqual(session.state, .disconnected)
@@ -2107,7 +2131,7 @@ extension SessionControllerTests {
     func testResponseErrorStillFailsTheConversation() async throws {
         makeSession()
         await startActive()
-        transport.frames = [.string(#"{"type":"agent.done","chunks":1}"#)]
+        transport.frames = [.string(#"{"type":"agent.done","sentences":1,"chunks":1}"#)]
         try await waitUntil("disconnected") { self.session.state == .disconnected }
         XCTAssertEqual(session.error, .receiveFailed)
         XCTAssertFalse(session.isConversationActive)

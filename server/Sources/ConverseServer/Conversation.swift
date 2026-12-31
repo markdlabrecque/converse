@@ -63,9 +63,11 @@ enum ConversationProtocol {
 /// Turns arbitrarily sized PCM pieces into whole-sample frames of at most `maxChunkBytes`, and
 /// enforces the per-turn cap as audio arrives rather than after synthesis ends. An HTTP body
 /// part can split a 16-bit sample, so a single odd byte is carried to the next piece.
+/// One framer covers a whole reply, so the cap applies to all of its sentences together.
 struct AudioFramer {
     private var carry = Data()
     private(set) var totalBytes = 0
+    private var sentenceStart = 0
 
     mutating func push(_ piece: Data) throws -> [Data] {
         // Count the pending half-sample too, and reject before copying source storage.
@@ -88,6 +90,12 @@ struct AudioFramer {
             offset = end
         }
         return chunks
+    }
+
+    /// One sentence's stream ended: it must have produced audio and no half sample.
+    mutating func endSentence() throws {
+        guard carry.isEmpty, totalBytes > sentenceStart else { throw ConversationError.invalidAudio }
+        sentenceStart = totalBytes
     }
 
     /// The stream ended: it must have produced audio and no half sample.
@@ -235,16 +243,18 @@ final class Conversation: @unchecked Sendable {
         guard state == .active else { return }
         agentTurn = nil
         do {
-            let text = try ConversationProtocol.json(["type": "agent.text", "text": reply])
+            let sentences = Sentences.split(reply)
+            guard let first = sentences.first else { throw ConversationError.invalidMessage }
+            let text = try ConversationProtocol.json(["type": "agent.sentence", "index": 0, "text": first])
             logger.info("Agent replied", metadata: [
-                "replyBytes": "\(reply.utf8.count)",
+                "replyBytes": "\(reply.utf8.count)", "sentences": "\(sentences.count)",
                 "historyMessages": "\(historyMessages)", "historyBytes": "\(historyBytes)",
             ])
             send(text).whenComplete { result in
                 guard self.state == .active else { return }
                 switch result {
                 case .failure: self.close()
-                case .success: self.store(user: user, reply: reply)
+                case .success: self.store(user: user, reply: reply, sentences: sentences)
                 }
             }
         } catch {
@@ -253,16 +263,16 @@ final class Conversation: @unchecked Sendable {
         }
     }
 
-    /// The reply has been written: store the turn, then speak it. Only the phone's current
-    /// connection stores; one that was replaced meanwhile stores nothing.
-    private func store(user: String, reply: String) {
+    /// The reply's first sentence has been written: store the turn, then speak it. Only the
+    /// phone's current connection stores; one that was replaced meanwhile stores nothing.
+    private func store(user: String, reply: String, sentences: [String]) {
         synthesis = Task { [history, phone] in
             let result = Result(catching: { try history.append(phone: phone, user: user, reply: reply, owner: self) })
             self.socket.eventLoop.execute {
                 guard self.state == .active else { return }
                 self.synthesis = nil
                 switch result {
-                case .success(true): self.startSynthesis(reply)
+                case .success(true): self.startSynthesis(sentences)
                 case .success(false): self.close()
                 case .failure(let error):
                     // History errors carry sizes and reasons only, never message text.
@@ -307,26 +317,38 @@ final class Conversation: @unchecked Sendable {
         socket.close(code: .unexpectedServerError, promise: nil)
     }
 
-    private func startSynthesis(_ reply: String) {
+    /// Speaks the reply one sentence at a time: a sentence's text and audio are all written
+    /// before the next sentence is synthesized. The first sentence's text is already sent.
+    private func startSynthesis(_ sentences: [String]) {
         synthesis = Task { @MainActor [synthesize] in
+            var sequence = 0
             do {
                 var framer = AudioFramer()
-                var sequence = 0
-                // A single async consumer awaits every socket write before the producer
-                // reads again. No per-chunk tasks or unbounded hand-off queue.
-                try await synthesize(reply) { piece in
-                    try Task.checkCancellation()
-                    for chunk in try framer.push(piece) {
-                        let frame = try ConversationProtocol.json([
-                            "type": "agent.audio", "sequence": sequence, "data": chunk.base64EncodedString(),
-                        ])
-                        try await self.write(frame)
-                        sequence += 1
+                for (index, sentence) in sentences.enumerated() {
+                    if index > 0 {
+                        try await self.write(ConversationProtocol.json(["type": "agent.sentence", "index": index, "text": sentence]))
                     }
+                    // A single async consumer awaits every socket write before the producer
+                    // reads again. No per-chunk tasks or unbounded hand-off queue.
+                    try await synthesize(sentence) { piece in
+                        try Task.checkCancellation()
+                        for chunk in try framer.push(piece) {
+                            let frame = try ConversationProtocol.json([
+                                "type": "agent.audio", "sequence": sequence, "sentence": index,
+                                "data": chunk.base64EncodedString(),
+                            ])
+                            try await self.write(frame)
+                            sequence += 1
+                        }
+                    }
+                    try Task.checkCancellation()
+                    try framer.endSentence()
                 }
-                try Task.checkCancellation()
                 try framer.finish()
-                try await self.write(ConversationProtocol.json(["type": "agent.done", "chunks": sequence]), completesTurn: true)
+                try await self.write(
+                    ConversationProtocol.json(["type": "agent.done", "sentences": sentences.count, "chunks": sequence]),
+                    completesTurn: true
+                )
             } catch {
                 // Reasons carry status codes and types only, never text or audio.
                 let cancelled = error is CancellationError || Task.isCancelled
@@ -334,6 +356,10 @@ final class Conversation: @unchecked Sendable {
                 if !cancelled && !writeFailed {
                     let reason = (error as? SpeechError)?.description ?? "\(type(of: error))"
                     self.logger.error("Speech synthesis failed", metadata: ["reason": "\(reason)"])
+                    // The phone already has some of this reply's audio: say it was cut short.
+                    if sequence > 0 {
+                        try? await self.write(ConversationProtocol.json(["type": "agent.failed"]))
+                    }
                 }
                 self.socket.eventLoop.execute {
                     // Already closed by a disconnect, timeout or overlapping turn: nothing to add.

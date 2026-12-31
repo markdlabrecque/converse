@@ -9,7 +9,7 @@ final class SessionErrorTests: XCTestCase {
 
     private var allCases: [SessionError] {
         [.invalidURL, .couldNotConnect, .connectionLost, .receiveFailed, .startInterrupted,
-         .callRefused, .tooLong, .sendFailed, .playbackFailed, .historyFull]
+         .callRefused, .tooLong, .sendFailed, .playbackFailed, .historyFull, .replyCutShort]
             + Self.captureErrors.map { SessionError.capture($0) }
     }
 
@@ -25,6 +25,8 @@ final class SessionErrorTests: XCTestCase {
         XCTAssertEqual(SessionError.tooLong.phoneText, "That was too long to send. Try a shorter turn.")
         XCTAssertEqual(SessionError.sendFailed.phoneText, "Sending to the server failed.")
         XCTAssertEqual(SessionError.playbackFailed.phoneText, "Audio playback failed.")
+        XCTAssertEqual(SessionError.replyCutShort.phoneText, "The reply was cut short.")
+        XCTAssertEqual(SessionError.replyCutShort.carPlayText, "The reply was cut short.")
         for error in Self.captureErrors {
             XCTAssertEqual(SessionError.capture(error).phoneText, error.message)
         }

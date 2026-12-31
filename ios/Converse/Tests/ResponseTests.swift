@@ -8,23 +8,72 @@ final class ResponseDecodingTests: XCTestCase {
     private func frame(_ object: [String: Any]) throws -> URLSessionWebSocketTask.Message {
         .string(String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self))
     }
-    private func text() throws -> URLSessionWebSocketTask.Message {
-        try frame(["type": "agent.text", "text": "You said: hello"])
+    private func text(_ index: Int = 0, _ text: String = "You said: hello") throws -> URLSessionWebSocketTask.Message {
+        try frame(["type": "agent.sentence", "index": index, "text": text])
     }
-    private func audio(_ bytes: Int = 2, sequence: Int = 0) throws -> URLSessionWebSocketTask.Message {
-        try frame(["type": "agent.audio", "sequence": sequence,
+    private func audio(_ bytes: Int = 2, sequence: Int = 0, sentence: Int = 0) throws -> URLSessionWebSocketTask.Message {
+        try frame(["type": "agent.audio", "sequence": sequence, "sentence": sentence,
                    "data": Data(repeating: 128, count: bytes).base64EncodedString()])
     }
-    private func done(_ count: Int) throws -> URLSessionWebSocketTask.Message {
-        try frame(["type": "agent.done", "chunks": count])
+    private func done(_ count: Int, sentences: Int = 1) throws -> URLSessionWebSocketTask.Message {
+        try frame(["type": "agent.done", "sentences": sentences, "chunks": count])
     }
 
     func testAudioIsEmittedPerChunkAndDoneOnlyOnMatchingCount() throws {
         var response = ResponseAccumulator()
-        XCTAssertEqual(try response.consume(text()), .text)
+        XCTAssertEqual(try response.consume(text()), .sentence)
         XCTAssertEqual(try response.consume(audio()), .audio(Data(repeating: 128, count: 2)))
         XCTAssertEqual(try response.consume(audio(4, sequence: 1)), .audio(Data(repeating: 128, count: 4)))
         XCTAssertEqual(try response.consume(done(2)), .done)
+    }
+
+    func testSentencesWithAudioInOrderAreAccepted() throws {
+        var response = ResponseAccumulator()
+        XCTAssertEqual(try response.consume(text(0, "One.")), .sentence)
+        XCTAssertEqual(try response.consume(audio(sequence: 0, sentence: 0)), .audio(Data(repeating: 128, count: 2)))
+        XCTAssertEqual(try response.consume(audio(sequence: 1, sentence: 0)), .audio(Data(repeating: 128, count: 2)))
+        XCTAssertEqual(try response.consume(text(1, "Two.")), .sentence)
+        XCTAssertEqual(try response.consume(audio(sequence: 2, sentence: 1)), .audio(Data(repeating: 128, count: 2)))
+        XCTAssertEqual(try response.consume(done(3, sentences: 2)), .done)
+        var longest = ResponseAccumulator()
+        XCTAssertEqual(try longest.consume(text(0, String(repeating: "é", count: 2048))), .sentence, "4096 bytes fit")
+    }
+
+    func testOutOfOrderSentencesAndAudioAreRejected() throws {
+        let cases: [(String, [URLSessionWebSocketTask.Message])] = [
+            ("first index not 0", [try text(1)]),
+            ("skipped index", [try text(0), try audio(), try text(2)]),
+            ("repeated index", [try text(0), try audio(), try text(0)]),
+            ("sentence before the previous one has audio", [try text(0), try text(1)]),
+            ("audio tagged with an old sentence", [try text(0), try audio(), try text(1), try audio(sequence: 1, sentence: 0)]),
+            ("audio tagged with a future sentence", [try text(0), try audio(sentence: 1)]),
+            ("audio without its sentence key", [try text(0), try frame(["type": "agent.audio", "sequence": 0, "data": "AAA="])]),
+            ("done with too few sentences", [try text(0), try audio(), try text(1), try audio(sequence: 1, sentence: 1), try done(2)]),
+            ("done with too many sentences", [try text(0), try audio(), try done(1, sentences: 2)]),
+            ("done before the last sentence has audio", [try text(0), try audio(), try text(1), try done(1, sentences: 2)]),
+            ("done without sentences", [try text(0), try audio(), try frame(["type": "agent.done", "chunks": 1])]),
+            ("sentence over 4096 bytes", [try text(0, String(repeating: "é", count: 2048) + "x")]),
+            ("blank sentence", [try text(0, " \n ")]),
+            ("legacy agent.text", [try frame(["type": "agent.text", "text": "hello"])]),
+            ("history.full after a sentence", [try text(0), try frame(["type": "history.full"])]),
+            ("agent.failed before any audio", [try text(0), try frame(["type": "agent.failed"])]),
+            ("agent.failed first", [try frame(["type": "agent.failed"])]),
+            ("agent.failed with extra keys", [try text(0), try audio(), try frame(["type": "agent.failed", "reason": "x"])]),
+            ("frame after agent.failed", [try text(0), try audio(), try frame(["type": "agent.failed"]), try audio(sequence: 1)]),
+        ]
+        for (name, frames) in cases {
+            var response = ResponseAccumulator()
+            for frame in frames.dropLast() { _ = try response.consume(frame) }
+            XCTAssertThrowsError(try response.consume(frames.last!), name)
+        }
+    }
+
+    func testFailedAfterAudioIsAccepted() throws {
+        var response = ResponseAccumulator()
+        _ = try response.consume(text(0, "One."))
+        _ = try response.consume(audio())
+        _ = try response.consume(text(1, "Two."))
+        XCTAssertEqual(try response.consume(frame(["type": "agent.failed"])), .failed)
     }
 
     func testHistoryFullIsAcceptedOnlyAsTheExactFirstFrame() throws {
@@ -49,11 +98,11 @@ final class ResponseDecodingTests: XCTestCase {
         let invalid: [URLSessionWebSocketTask.Message] = [
             .string("{"), .string("[]"), .data(Data()),
             .string(String(repeating: "x", count: 32769)),
-            .string("{\"type\":\"agent.text\",\"text\":\"\(String(repeating: "👋", count: 8192))\"}"),
+            .string("{\"type\":\"agent.sentence\",\"index\":0,\"text\":\"\(String(repeating: "👋", count: 8192))\"}"),
             try frame(["type": "user.text", "text": "hello"]),
-            try frame(["type": "agent.text", "text": ""]),
-            try frame(["type": "agent.text", "text": "hello", "extra": true]),
-            try frame(["type": "agent.text", "text": 7]),
+            try frame(["type": "agent.sentence", "index": 0, "text": ""]),
+            try frame(["type": "agent.sentence", "index": 0, "text": "hello", "extra": true]),
+            try frame(["type": "agent.sentence", "index": 0, "text": 7]),
             try audio(), try done(0)
         ]
         for message in invalid {
@@ -62,10 +111,10 @@ final class ResponseDecodingTests: XCTestCase {
         }
         for message in [try text(), try audio(sequence: 1), try audio(sequence: -1),
                         try audio(0), try audio(1), try audio(16386), try done(0),
-                        try frame(["type": "agent.audio", "sequence": true, "data": "AAA="]),
-                        try frame(["type": "agent.audio", "sequence": 0.5, "data": "AAA="]),
-                        try frame(["type": "agent.audio", "sequence": 0, "data": "!AAA="]),
-                        try frame(["type": "agent.audio", "sequence": 0, "data": NSNull()])] {
+                        try frame(["type": "agent.audio", "sequence": true, "sentence": 0, "data": "AAA="]),
+                        try frame(["type": "agent.audio", "sequence": 0.5, "sentence": 0, "data": "AAA="]),
+                        try frame(["type": "agent.audio", "sequence": 0, "sentence": 0, "data": "!AAA="]),
+                        try frame(["type": "agent.audio", "sequence": 0, "sentence": 0, "data": NSNull()])] {
             var response = ResponseAccumulator()
             _ = try response.consume(text())
             XCTAssertThrowsError(try response.consume(message))
@@ -74,8 +123,8 @@ final class ResponseDecodingTests: XCTestCase {
 
     func testDuplicateSequenceAndIncorrectDoneCountsAreRejected() throws {
         for message in [try audio(), try audio(sequence: 2), try done(0), try done(2),
-                        try frame(["type": "agent.done", "chunks": true]),
-                        try frame(["type": "agent.done", "chunks": 1, "extra": 0])] {
+                        try frame(["type": "agent.done", "sentences": 1, "chunks": true]),
+                        try frame(["type": "agent.done", "sentences": 1, "chunks": 1, "extra": 0])] {
             var response = ResponseAccumulator()
             _ = try response.consume(text())
             _ = try response.consume(audio())
@@ -85,14 +134,14 @@ final class ResponseDecodingTests: XCTestCase {
 
     func testStrictAudioKeysTypesAndPostDoneFrames() throws {
         for object: [String: Any] in [
-            ["type": "agent.audio", "sequence": 0, "data": "AAA=", "extra": false],
+            ["type": "agent.audio", "sequence": 0, "sentence": 0, "data": "AAA=", "extra": false],
             ["type": "agent.audio", "sequence": 0],
             ["type": "agent.audio", "data": "AAA="],
-            ["type": "agent.audio", "sequence": "0", "data": "AAA="],
-            ["type": "agent.audio", "sequence": 0, "data": 7],
-            ["type": "agent.done", "chunks": "1"],
-            ["type": "agent.done", "chunks": 0.5],
-            ["type": "agent.done", "chunks": NSNull()]
+            ["type": "agent.audio", "sequence": "0", "sentence": 0, "data": "AAA="],
+            ["type": "agent.audio", "sequence": 0, "sentence": 0, "data": 7],
+            ["type": "agent.done", "sentences": 1, "chunks": "1"],
+            ["type": "agent.done", "sentences": 1, "chunks": 0.5],
+            ["type": "agent.done", "sentences": 1, "chunks": NSNull()]
         ] {
             var response = ResponseAccumulator()
             _ = try response.consume(text())
@@ -110,7 +159,7 @@ final class ResponseDecodingTests: XCTestCase {
 
     func testIncrementalEventsAtExactJSONBoundary() throws {
         var response = ResponseAccumulator()
-        let textFrame = #"{"type":"agent.text","text":"x"}"#
+        let textFrame = #"{"type":"agent.sentence","index":0,"text":"x"}"#
         _ = try response.consume(.string(textFrame + String(repeating: " ", count: 32_768 - textFrame.utf8.count)))
         for sequence in 0..<3 {
             XCTAssertEqual(try response.consume(audio(16_384, sequence: sequence)),
@@ -196,9 +245,9 @@ final class ResponseLifecycleTests: XCTestCase {
     }
 
     private func response() {
-        transport.push(.string(#"{"type":"agent.text","text":"You said: hello"}"#))
-        transport.push(.string(#"{"type":"agent.audio","sequence":0,"data":"AID/fw=="}"#))
-        transport.push(.string(#"{"type":"agent.done","chunks":1}"#))
+        transport.push(.string(#"{"type":"agent.sentence","index":0,"text":"You said: hello"}"#))
+        transport.push(.string(#"{"type":"agent.audio","sequence":0,"sentence":0,"data":"AID/fw=="}"#))
+        transport.push(.string(#"{"type":"agent.done","sentences":1,"chunks":1}"#))
     }
 
     func testPlaybackCompletionAllowsSecondTurnAndGatesRecording() async {
@@ -222,14 +271,14 @@ final class ResponseLifecycleTests: XCTestCase {
     }
 
     private func audioFrame(_ sequence: Int, _ data: String = "AID/fw==") -> URLSessionWebSocketTask.Message {
-        .string(#"{"type":"agent.audio","sequence":\#(sequence),"data":"\#(data)"}"#)
+        .string(#"{"type":"agent.audio","sequence":\#(sequence),"sentence":0,"data":"\#(data)"}"#)
     }
 
     func testPlaybackStartsOnFirstChunkBeforeDoneAndQueuesLaterChunks() async {
         await setup()
         await session.startConversation()
         await session.submitCapture()
-        transport.push(.string(#"{"type":"agent.text","text":"You said: hello"}"#))
+        transport.push(.string(#"{"type":"agent.sentence","index":0,"text":"You said: hello"}"#))
         transport.push(audioFrame(0))
         await waitFor(.playing)
         XCTAssertEqual(player.begins, 1)
@@ -241,7 +290,7 @@ final class ResponseLifecycleTests: XCTestCase {
         XCTAssertEqual(player.buffers.last, Data([0, 0]))
         XCTAssertEqual(session.state, .playing)
         XCTAssertEqual(speech.starts, 1, "Microphone stays off while the reply streams")
-        transport.push(.string(#"{"type":"agent.done","chunks":2}"#))
+        transport.push(.string(#"{"type":"agent.done","sentences":1,"chunks":2}"#))
         await milestone("validated EOF waiting for final drain") { self.player.pending != nil }
         XCTAssertEqual(session.state, .playing, "Still playing until the last chunk has played")
         XCTAssertEqual(session.statusText, "Playing reply")
@@ -257,7 +306,7 @@ final class ResponseLifecycleTests: XCTestCase {
         await setup()
         await session.startConversation()
         await session.submitCapture()
-        transport.push(.string(#"{"type":"agent.text","text":"x"}"#))
+        transport.push(.string(#"{"type":"agent.sentence","index":0,"text":"x"}"#))
         transport.push(audioFrame(0))
         await waitFor(.playing)
         session.endConversation()
@@ -269,7 +318,7 @@ final class ResponseLifecycleTests: XCTestCase {
     func testInvalidChunkMidStreamStopsPlaybackAndDisconnects() async {
         await setup()
         await submit()
-        transport.push(.string(#"{"type":"agent.text","text":"x"}"#))
+        transport.push(.string(#"{"type":"agent.sentence","index":0,"text":"x"}"#))
         transport.push(audioFrame(0))
         await waitFor(.playing)
         transport.push(audioFrame(5))  // sequence gap
@@ -282,8 +331,8 @@ final class ResponseLifecycleTests: XCTestCase {
     func testDoneWithoutAudioIsInvalid() async {
         await setup()
         await submit()
-        transport.push(.string(#"{"type":"agent.text","text":"x"}"#))
-        transport.push(.string(#"{"type":"agent.done","chunks":0}"#))
+        transport.push(.string(#"{"type":"agent.sentence","index":0,"text":"x"}"#))
+        transport.push(.string(#"{"type":"agent.done","sentences":1,"chunks":0}"#))
         await waitFor(.disconnected)
         XCTAssertEqual(player.begins, 0)
     }
@@ -300,7 +349,7 @@ final class ResponseLifecycleTests: XCTestCase {
                 await waitFor(.playing)
             default: break
             }
-            transport.push(.string(#"{"type":"agent.done","chunks":0}"#))
+            transport.push(.string(#"{"type":"agent.done","sentences":1,"chunks":0}"#))
             await waitFor(.disconnected)
             XCTAssertGreaterThan(player.stops, 0)
             XCTAssertNil(transport.pending)
@@ -321,8 +370,8 @@ final class ResponseLifecycleTests: XCTestCase {
     func testDisconnectClearsPartialResponseAndManualReconnectStartsFresh() async {
         await setup()
         await submit()
-        transport.push(.string(#"{"type":"agent.text","text":"old"}"#))
-        transport.push(.string(#"{"type":"agent.audio","sequence":0,"data":"AAA="}"#))
+        transport.push(.string(#"{"type":"agent.sentence","index":0,"text":"old"}"#))
+        transport.push(.string(#"{"type":"agent.audio","sequence":0,"sentence":0,"data":"AAA="}"#))
         await milestone("partial response processed and next receive held") { self.transport.queue.isEmpty && self.transport.pending != nil }
         transport.onDisconnect?(.closeCode(1006))
         XCTAssertEqual(session.state, .disconnected)
@@ -379,7 +428,7 @@ final class ResponseLifecycleTests: XCTestCase {
     private func beginReply() async {
         await session.startConversation()
         await session.submitCapture()
-        transport.push(.string(#"{"type":"agent.text","text":"x"}"#))
+        transport.push(.string(#"{"type":"agent.sentence","index":0,"text":"x"}"#))
         transport.push(audioFrame(0))
         await milestone("first reply chunk processed") { !self.player.buffers.isEmpty }
         XCTAssertEqual(player.buffers.count, 1)
@@ -401,7 +450,7 @@ final class ResponseLifecycleTests: XCTestCase {
                         reading.fulfill()
                     }
                 }
-                transport.push(.string(#"{"type":"agent.text","text":"x"}"#))
+                transport.push(.string(#"{"type":"agent.sentence","index":0,"text":"x"}"#))
                 transport.push(audioFrame(0))
                 await fulfillment(of: [buffered, reading], timeout: 2)
                 XCTAssertEqual(session.state, .playing)
@@ -415,7 +464,7 @@ final class ResponseLifecycleTests: XCTestCase {
                 }
                 let ending = expectation(description: "validated source EOF")
                 player.onEnd = { ending.fulfill() }
-                transport.push(.string(#"{"type":"agent.done","chunks":1}"#))
+                transport.push(.string(#"{"type":"agent.done","sentences":1,"chunks":1}"#))
                 await fulfillment(of: [ending], timeout: 2)
                 if eofFirst {
                     XCTAssertEqual(speech.starts, 1, "Network completion cannot start the microphone")
@@ -451,7 +500,7 @@ final class ResponseLifecycleTests: XCTestCase {
         player.holdStart = true
         await beginReply()
         XCTAssertEqual(session.state, .waiting)
-        transport.push(.string(#"{"type":"agent.done","chunks":1}"#))
+        transport.push(.string(#"{"type":"agent.done","sentences":1,"chunks":1}"#))
         await waitFor(.playing)
         XCTAssertEqual(speech.starts, 1)
         player.finish()
@@ -468,7 +517,7 @@ final class ResponseLifecycleTests: XCTestCase {
         await milestone("second chunk after underrun enqueued") { self.player.buffers.count >= 2 }
         XCTAssertEqual(speech.starts, 1)
         XCTAssertEqual(player.begins, 1)
-        transport.push(.string(#"{"type":"agent.done","chunks":2}"#))
+        transport.push(.string(#"{"type":"agent.done","sentences":1,"chunks":2}"#))
         await milestone("underrun reply awaiting drain") { self.player.pending != nil }
         XCTAssertEqual(speech.starts, 1)
         player.finish()
@@ -494,7 +543,7 @@ final class ResponseLifecycleTests: XCTestCase {
     func testLateCallbacksAfterEndCannotCorruptNewReplyOnSameConnection() async {
         await setup()
         await beginReply()
-        transport.push(.string(#"{"type":"agent.done","chunks":1}"#))
+        transport.push(.string(#"{"type":"agent.done","sentences":1,"chunks":1}"#))
         await milestone("stale playback completion retained") { self.player.pending != nil }
         let oldStarted = player.onStarted
         let oldFailure = player.onFailure
@@ -534,7 +583,7 @@ final class ResponseLifecycleTests: XCTestCase {
             session.endConversation()
             ended.fulfill()
         }
-        transport.push(.string(#"{"type":"agent.done","chunks":1}"#))
+        transport.push(.string(#"{"type":"agent.done","sentences":1,"chunks":1}"#))
         await fulfillment(of: [ended], timeout: 2)
         XCTAssertEqual(session.state, .ready)
         await session.startConversation()
@@ -552,7 +601,7 @@ final class ResponseLifecycleTests: XCTestCase {
     func testInterruptionAfterEOFStopsPendingPlaybackAndCannotRestartCapture() async {
         await setup()
         await beginReply()
-        transport.push(.string(#"{"type":"agent.done","chunks":1}"#))
+        transport.push(.string(#"{"type":"agent.done","sentences":1,"chunks":1}"#))
         await milestone("EOF playback pending before interruption") { self.player.pending != nil }
         player.onFailure?()
         await waitFor(.disconnected)
@@ -623,7 +672,7 @@ final class ResponseLifecycleTests: XCTestCase {
         await setup()
         await session.startConversation()
         await session.submitCapture()
-        transport.push(.string(#"{"type":"agent.text","text":"x"}"#))
+        transport.push(.string(#"{"type":"agent.sentence","index":0,"text":"x"}"#))
         transport.push(audioFrame(0))
         await waitFor(.playing)
         call.endFromSystem()
