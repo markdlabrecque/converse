@@ -1,0 +1,4 @@
+[
+  {"description":"request with a choice","data":{"model":"agent","stream":true,"messages":[{"role":"user","content":"Go with that one"}],"converse_choice":"c2"}},
+  {"description":"plain request without a choice","data":{"model":"agent","stream":true,"messages":[{"role":"user","content":"Hello"}]}}
+]

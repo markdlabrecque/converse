@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://converse.invalid/protocol/v1/choices.schema.json",
+  "title": "Choices response (GET <base>/converse/choices)",
+  "type": "object",
+  "required": ["choices", "omitted"],
+  "properties": {
+    "choices": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "required": ["id", "label"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[!-~]{1,64}$" },
+          "label": { "type": "string", "minLength": 1, "maxLength": 40 }
+        }
+      }
+    },
+    "omitted": { "type": "integer", "minimum": 0 }
+  }
+}

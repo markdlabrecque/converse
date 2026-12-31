@@ -1,0 +1,6 @@
+[
+  {"description":"version 2 is unknown","data":{"version":2}},
+  {"description":"version missing","data":{}},
+  {"description":"version as string","data":{"version":"1"}},
+  {"description":"not an object","data":[1]}
+]

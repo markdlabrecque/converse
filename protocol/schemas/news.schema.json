@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://converse.invalid/protocol/v1/news.schema.json",
+  "title": "converse.news SSE event data",
+  "type": "object",
+  "required": ["id", "headline", "result", "source", "urgent"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[!-~]{1,64}$" },
+    "headline": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "result": { "type": "string", "maxBytes": 16384 },
+    "source": { "enum": ["agent", "outside"] },
+    "urgent": { "type": "boolean" }
+  }
+}
