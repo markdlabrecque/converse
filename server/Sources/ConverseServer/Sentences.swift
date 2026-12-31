@@ -34,7 +34,7 @@ enum Sentences {
         return pieces.flatMap(limit)
     }
 
-    private static func limit(_ piece: String) -> [String] {
+    static func limit(_ piece: String) -> [String] {
         var rest = Substring(trim(Substring(piece)))
         var parts: [String] = []
         while rest.utf8.count > maxBytes {
@@ -58,5 +58,46 @@ enum Sentences {
 
     private static func trim(_ text: Substring) -> String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Splits a reply that arrives in pieces, with the same result as `Sentences.split` of the
+/// whole. Text after the last confirmed boundary is kept: a `.`, `!` or `?` ends a sentence only
+/// once the next non-space character has arrived and is an uppercase letter or a digit.
+struct SentenceSplitter {
+    private var current = ""
+    private var gap = ""
+    private var afterPunctuation = false
+
+    mutating func push(_ text: String) -> [String] {
+        var done: [String] = []
+        for character in text {
+            if afterPunctuation {
+                if character.isWhitespace && !character.isNewline { gap.append(character); continue }
+                afterPunctuation = false
+                if !gap.isEmpty && (character.isUppercase || character.isNumber) {
+                    done.append(current)
+                    current = ""
+                } else {
+                    current += gap
+                }
+                gap = ""
+            }
+            if character.isNewline {
+                done.append(current)
+                current = ""
+                continue
+            }
+            current.append(character)
+            afterPunctuation = ".!?".contains(character)
+        }
+        return done.flatMap(Sentences.limit)
+    }
+
+    /// The reply ended: what is left is the last sentence.
+    mutating func finish() -> [String] {
+        let rest = current + gap
+        self = SentenceSplitter()
+        return Sentences.limit(rest)
     }
 }

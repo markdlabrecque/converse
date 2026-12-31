@@ -23,12 +23,21 @@ struct ResponseAccumulator {
     private var chunks = 0
     private var audioBytes = 0
     private var completed = false
+    /// `agent.done` arrived. Only one `history.full` may follow it.
+    private(set) var finishedReply = false
+    private var lateHistoryFull = false
 
     mutating func consume(_ frame: URLSessionWebSocketTask.Message) throws -> ResponseEvent {
-        guard !completed, case .string(let text) = frame, text.utf8.count <= 32768 else {
+        guard !completed || (finishedReply && !lateHistoryFull), case .string(let text) = frame, text.utf8.count <= 32768 else {
             throw ResponseError.invalid
         }
         let message = try JSONDecoder().decode(Message.self, from: Data(text.utf8))
+        if finishedReply {
+            // The reply was spoken but could not be stored: the conversation ends after it.
+            guard message.type == "history.full", message.keys == ["type"] else { throw ResponseError.invalid }
+            lateHistoryFull = true
+            return .historyFull
+        }
         switch message.type {
         case "agent.sentence":
             // Each sentence follows the previous one's audio.
@@ -61,6 +70,7 @@ struct ResponseAccumulator {
                 throw ResponseError.invalid
             }
             completed = true
+            finishedReply = true
             return .done
         case "agent.failed":
             guard chunks > 0, message.keys == ["type"] else { throw ResponseError.invalid }

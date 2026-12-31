@@ -94,6 +94,21 @@ final class ResponseDecodingTests: XCTestCase {
         XCTAssertThrowsError(try afterAudio.consume(frame(["type": "history.full"])))
     }
 
+    func testOneHistoryFullIsAcceptedAfterDone() throws {
+        var response = ResponseAccumulator()
+        _ = try response.consume(text())
+        _ = try response.consume(audio())
+        XCTAssertFalse(response.finishedReply)
+        XCTAssertEqual(try response.consume(done(1)), .done)
+        XCTAssertTrue(response.finishedReply)
+        var other = response
+        XCTAssertThrowsError(try other.consume(audio(sequence: 1)), "Only history.full may follow done")
+        XCTAssertThrowsError(try other.consume(frame(["type": "history.full", "extra": 1])))
+        XCTAssertEqual(try response.consume(frame(["type": "history.full"])), .historyFull)
+        XCTAssertThrowsError(try response.consume(frame(["type": "history.full"])), "A second history.full")
+        XCTAssertThrowsError(try response.consume(text()))
+    }
+
     func testMalformedFramesAndUnexpectedOrderAreRejected() throws {
         let invalid: [URLSessionWebSocketTask.Message] = [
             .string("{"), .string("[]"), .data(Data()),
