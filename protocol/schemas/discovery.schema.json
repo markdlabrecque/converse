@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://converse.invalid/protocol/v1/discovery.schema.json",
+  "title": "Discovery response (GET <base>/converse)",
+  "type": "object",
+  "required": ["version"],
+  "properties": { "version": { "const": 1 } }
+}

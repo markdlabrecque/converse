@@ -1,0 +1,12 @@
+{
+  "name": "converse-protocol",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Converse extension protocol v1: spec, JSON Schemas and fixtures. No runtime code.",
+  "scripts": {
+    "check": "node scripts/validate.mjs && node --test scripts/validate.test.mjs"
+  },
+  "devDependencies": {
+    "ajv": "8.21.0"
+  }
+}

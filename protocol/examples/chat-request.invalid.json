@@ -1,0 +1,6 @@
+[
+  {"description":"choice as number","data":{"model":"agent","messages":[],"converse_choice":2}},
+  {"description":"empty choice","data":{"model":"agent","messages":[],"converse_choice":""}},
+  {"description":"65-character choice id","data":{"model":"agent","messages":[],"converse_choice":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+  {"description":"choice with a tab","data":{"model":"agent","messages":[],"converse_choice":"c\t2"}}
+]

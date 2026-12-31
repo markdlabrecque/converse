@@ -1,0 +1,4 @@
+[
+  {"description":"version 1","data":{"version":1}},
+  {"description":"extra properties are ignored","data":{"version":1,"adapter":"example"}}
+]

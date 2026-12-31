@@ -1,0 +1,11 @@
+[
+  {"description":"13 choices","data":{"choices":[{"id":"c1","label":"Option 1"},{"id":"c2","label":"Option 2"},{"id":"c3","label":"Option 3"},{"id":"c4","label":"Option 4"},{"id":"c5","label":"Option 5"},{"id":"c6","label":"Option 6"},{"id":"c7","label":"Option 7"},{"id":"c8","label":"Option 8"},{"id":"c9","label":"Option 9"},{"id":"c10","label":"Option 10"},{"id":"c11","label":"Option 11"},{"id":"c12","label":"Option 12"},{"id":"c13","label":"Option 13"}],"omitted":0}},
+  {"description":"41-character label","data":{"choices":[{"id":"a","label":"LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL"}],"omitted":0}},
+  {"description":"empty label","data":{"choices":[{"id":"a","label":""}],"omitted":0}},
+  {"description":"65-character id","data":{"choices":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","label":"Yes"}],"omitted":0}},
+  {"description":"negative omitted","data":{"choices":[{"id":"c1","label":"Option 1"}],"omitted":-1}},
+  {"description":"fractional omitted","data":{"choices":[{"id":"c1","label":"Option 1"}],"omitted":1.5}},
+  {"description":"omitted missing","data":{"choices":[{"id":"c1","label":"Option 1"}]}},
+  {"description":"choices missing","data":{"omitted":0}},
+  {"description":"label missing","data":{"choices":[{"id":"a"}],"omitted":0}}
+]
