@@ -28,6 +28,10 @@ protocol Agent: Sendable {
     ) async throws
     /// The choices the agent offers before a conversation starts; nil when it offers none.
     func choices() async -> AgentChoices?
+    /// Reads the adapter's news stream until cancelled, passing each valid agent item to `onItem`.
+    func news(onItem: @escaping @Sendable (NewsItem) async -> Void) async
+    /// Tells the adapter a news item was handled, so it is not sent again.
+    func acknowledge(news id: String) async
 }
 
 extension Agent {
@@ -55,6 +59,10 @@ extension Agent {
     }
 
     func choices() async -> AgentChoices? { nil }
+
+    /// A plain agent has no news.
+    func news(onItem: @escaping @Sendable (NewsItem) async -> Void) async {}
+    func acknowledge(news id: String) async {}
 }
 
 /// `GET <base>/converse/choices` as protocol/README.md describes it.
@@ -199,6 +207,83 @@ struct OpenAIChatAgent: Agent {
         } catch {
             logger.warning("Agent choices failed", metadata: ["error": "\(type(of: error))"])
             return nil
+        }
+    }
+
+    /// `GET {base}/converse/events`, reconnecting with `NewsBackoff` until cancelled. An outside or
+    /// malformed item is dropped. Logs status codes, error types and byte sizes only, never content.
+    func news(onItem: @escaping @Sendable (NewsItem) async -> Void) async {
+        var wait: TimeAmount?
+        while !Task.isCancelled {
+            var request = HTTPClientRequest(url: config.baseURL + "/converse/events")
+            if let key = config.apiKey { request.headers.add(name: "authorization", value: "Bearer \(key)") }
+            do {
+                // A long-lived stream: no request timeout.
+                let response = try await http.execute(request, deadline: .distantFuture)
+                if response.status == .ok {
+                    wait = nil
+                    try await readNews(response.body, onItem: onItem)
+                    logger.info("Agent news stream ended")
+                } else {
+                    logger.warning("Agent news stream failed", metadata: ["status": "\(response.status.code)"])
+                }
+            } catch {
+                if Task.isCancelled { return }
+                logger.warning("Agent news stream failed", metadata: ["error": "\(type(of: error))"])
+            }
+            let delay = NewsBackoff.next(wait)
+            wait = delay
+            try? await Task.sleep(nanoseconds: UInt64(delay.nanoseconds))
+        }
+    }
+
+    private func readNews(_ body: HTTPClientResponse.Body, onItem: @Sendable (NewsItem) async -> Void) async throws {
+        var field = ""
+        func handle(_ raw: ArraySlice<UInt8>) async {
+            var line = raw
+            if line.last == 13 { line.removeLast() }
+            if line.isEmpty { field = ""; return }
+            if line.starts(with: "event:".utf8) {
+                field = String(decoding: line.dropFirst(6), as: UTF8.self).trimmingCharacters(in: .whitespaces)
+                return
+            }
+            // Comments (keepalives), other fields and other events are ignored.
+            guard field == "converse.news", line.starts(with: "data:".utf8) else { return }
+            var data = line.dropFirst(5)
+            if data.first == 32 { data.removeFirst() }
+            if case .item(let item) = NewsItem.parse(data) {
+                await onItem(item)
+            } else {
+                logger.info("Agent news dropped", metadata: ["bytes": "\(data.count)"])
+            }
+        }
+        var pending: [UInt8] = []
+        for try await part in body {
+            pending += part.readableBytesView
+            while let newline = pending.firstIndex(of: 10) {
+                let line = pending[..<newline]
+                pending.removeSubrange(...newline)
+                await handle(line)
+            }
+            guard pending.count <= Self.maxLineBytes else { throw AgentError.badResponse("line too long") }
+        }
+        await handle(pending[...])
+    }
+
+    /// `POST {base}/converse/events/{id}/ack` with an empty body; anything but 204 is logged, not retried.
+    func acknowledge(news id: String) async {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        let path = id.addingPercentEncoding(withAllowedCharacters: allowed) ?? id
+        var request = HTTPClientRequest(url: config.baseURL + "/converse/events/\(path)/ack")
+        request.method = .POST
+        if let key = config.apiKey { request.headers.add(name: "authorization", value: "Bearer \(key)") }
+        do {
+            let response = try await http.execute(request, timeout: .seconds(5))
+            if response.status != .noContent {
+                logger.warning("Agent news acknowledgement failed", metadata: ["status": "\(response.status.code)"])
+            }
+        } catch {
+            logger.warning("Agent news acknowledgement failed", metadata: ["error": "\(type(of: error))"])
         }
     }
 

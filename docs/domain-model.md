@@ -116,6 +116,8 @@ The count is the phone's account of playback, not proof that the user listened. 
 
 History belongs to the phone, not to a connection. The server keeps it as message text on its own disk, one file per phone identifier, across disconnects and restarts. It is never trimmed or summarized: once storing a turn would pass the configured cap, the server stores nothing and the phone hears that the history is full. If only the reply passes the cap, it is still spoken first. Only the server's `delete-history` command removes it. A newer connection from the same phone replaces the older one. Audio is never stored.
 
+Announcements enter history too, but not as turns. When the phone reports a headline heard (`news.heard`), the server stores it as a single assistant message with no user message before it, and only then acknowledges it to the agent adapter, so news the adapter considers handled is always in history unless history was full. Details asked for with `news.details` are spoken like a reply and stored the same way from the phone's heard report, again as a single assistant message. News is collected only while an app connection that opted in with `news.ready` is open; pending news is dropped when that connection closes, and the adapter sends unacknowledged items again later.
+
 The agent, recognizer and voice have different roles. The recognizer supplies the user's text; the agent generates an answer using available context; the voice renders that answer as speech. A speech-synthesis failure is not permission to change voices automatically. Current configuration details belong in [the server guide](../server/README.md).
 
 ## Scenarios that test the boundaries
@@ -143,6 +145,10 @@ These are model expectations and code-derived behavior, not a new record of exec
 | The user disconnects and manually connects again | A new session begins and continues the phone's stored history; turns without a heard report were not stored, and none are resumed |
 | Storing a turn would pass the history cap | Nothing is stored. If the user text alone passes it, the agent is not asked; if the reply passes it, the reply is still spoken and `history.full` follows `agent.done`. The server then closes, and after any reply has played the conversation ends as failed until the history is deleted on the server |
 | The same phone connects again while an older connection is open | The newer connection replaces the older one, whose turn stores nothing unless its heard report had already arrived |
+| The phone reports a headline heard | History gains one assistant message with the headline, then the server acknowledges the item upstream; no turn is counted |
+| The phone reports a headline heard while history is full | Nothing is stored, the item is still acknowledged, and the phone hears `history.full` as for a turn |
+| The user asks for an announcement's details and stops halfway | The agent is not asked; history keeps the heard sentences, marked `[cut off]`, as one assistant message |
+| The connection closes with news the phone has not reported heard | That pending news is dropped without acknowledgement, so the adapter sends it again on a later connection |
 
 ## Mapping the language to the code
 
@@ -160,6 +166,8 @@ Existing names do not all match this model. Use this table when reading the code
 | Reply speech | Server [`SpeechSynthesizer`](../server/Sources/ConverseServer/SpeechSynthesizer.swift), [`KokoroSpeechSynthesizer`](../server/Sources/ConverseServer/KokoroSpeechSynthesizer.swift), [`MacSpeechSynthesizer`](../server/Sources/ConverseServer/MacSpeechSynthesizer.swift) | Synthesizer is a technical role; voice names the speaking identity |
 | Reply playback | iPhone [`PCMPlayer`](../ios/Converse/App/PCMPlayer.swift), [`PCMPlaybackQueue`](../ios/Converse/Core/PCMPlaybackQueue.swift), [`PCMPlaybackLifetime`](../ios/Converse/Core/PCMPlaybackQueue.swift) | Scheduling and draining audio are not independent proof of audible output |
 | Call carrying a conversation | [`ConversationCall`](../ios/Converse/Core/SessionController.swift), [`CallKitCall`](../ios/Converse/App/CallKitCall.swift), `SessionController.isCallActive`, `isMuted` | The call is a system integration, not a domain entity; it has the same lifetime as the conversation |
+| Announcement, headline and pending news | Server [`NewsItem`](../server/Sources/ConverseServer/News.swift) and per-connection [`NewsBook`](../server/Sources/ConverseServer/News.swift) | `NewsItem.result` is what details speak; the phone receives only the headline |
+| News from the agent | Server `Agent.news(onItem:)` and `acknowledge(news:)`, the events client in [`OpenAIChatAgent`](../server/Sources/ConverseServer/Agent.swift) | Events is the adapter's transport name; only agent news is kept for now |
 | Visible Listening state | `SessionController.State.recording` | Recording here means live capture for recognition, not a persisted audio recording |
 
 ## Model versus verification

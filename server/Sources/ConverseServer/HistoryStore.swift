@@ -144,19 +144,25 @@ final class HistoryStore: @unchecked Sendable {
         return (bytes + adding <= maxBytes, bytes, stored.count)
     }
 
-    /// Appends a whole turn. Re-reads the file, checks the cap and replaces the file atomically.
-    /// Returns false, storing nothing, if `owner` no longer holds `phone`.
+    /// Appends a whole turn.
     @discardableResult
     func append(phone: String, user: String, reply: String, owner: AnyObject? = nil) throws -> Bool {
+        try append(phone: phone, messages: [.init(role: .user, content: user), .init(role: .assistant, content: reply)], owner: owner)
+    }
+
+    /// Appends `added` together, such as a single assistant message for heard news. Re-reads the
+    /// file, checks the cap and replaces the file atomically. Returns false, storing nothing, if
+    /// `owner` no longer holds `phone`.
+    @discardableResult
+    func append(phone: String, messages added: [ChatMessage], owner: AnyObject? = nil) throws -> Bool {
         try locked {
             if let owner, owners[phone] !== owner { return false }
             var messages = try read(phone)
             let bytes = Self.bytes(messages)
-            guard bytes + user.utf8.count + reply.utf8.count <= maxBytes else {
+            guard bytes + Self.bytes(added) <= maxBytes else {
                 throw HistoryError.full(bytes: bytes, messages: messages.count)
             }
-            messages.append(ChatMessage(role: .user, content: user))
-            messages.append(ChatMessage(role: .assistant, content: reply))
+            messages += added
             try write(messages, to: phone)
             return true
         }
