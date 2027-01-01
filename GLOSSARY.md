@@ -52,8 +52,16 @@ _Avoid_: Status when referring to finished work
 Finished-work news relayed to an opted-in connection whose headline the phone has not yet reported heard. A connection holds at most 20 and drops them when it closes.
 _Avoid_: Queue, inbox
 
+**Urgent news**:
+An announcement marked `urgent`. It does not wait for a quiet moment: it cuts off an ordinary reply that is playing and plays while a reply is awaited, but never over words the user is saying, over another announcement or details, or while muted. It is never grouped.
+_Avoid_: Alert, interruption
+
+**Grouped announcement**:
+Two or more ordinary announcements waiting at the same quiet moment, spoken together as a chime and "N things finished". Each headline is reported heard and joins history; "details" then speaks each item's details in arrival order.
+_Avoid_: Summary, digest
+
 **Details**:
-An announcement's full result, spoken as a reply without asking the agent when the user asks for it (`news.details`).
+An announcement's headline followed by its full result, spoken as a reply without asking the agent when the user asks for it (`news.details`).
 _Avoid_: Result when referring to what is spoken, expansion
 
 **Status**:

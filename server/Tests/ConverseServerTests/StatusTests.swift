@@ -127,14 +127,15 @@ final class StatusTests: XCTestCase {
     }
 
     func testStatusesKeepTheTurnOpenUntilTheMaximum() async throws {
-        // The silent wait is five gaps long, so a slow runner does not close the turn between two statuses.
-        let agent = StatusAgent(count: 10, gap: 100_000_000)
-        try await withServer(silent: .milliseconds(500), max: .seconds(10), agent: { _ in agent }) { wire in
+        // The hosted macOS runner stretches short sleeps by hundreds of milliseconds, so the silent
+        // wait is far longer than a gap, and still shorter than the 2 s the statuses take together.
+        let agent = StatusAgent(count: 10, gap: 200_000_000)
+        try await withServer(silent: .milliseconds(1500), max: .seconds(15), agent: { _ in agent }) { wire in
             try await wire.send(Self.hi)
             let frames = try await Self.frames(wire)
             XCTAssertEqual(frames.last?["type"] as? String, "agent.done", "Not closed before its reply")
         }
-        try await withServer(silent: .milliseconds(500), max: .milliseconds(700), agent: { _ in agent }) { wire in
+        try await withServer(silent: .milliseconds(1500), max: .milliseconds(1700), agent: { _ in agent }) { wire in
             try await wire.send(Self.hi)
             var types: [String] = []
             while let frame = try? await wire.next() { types.append(frame["type"] as? String ?? "?") }

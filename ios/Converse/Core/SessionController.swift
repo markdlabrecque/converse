@@ -133,6 +133,9 @@ public protocol PhraseSpeaker: AnyObject {
     /// Speaks a news headline with the built-in voice after a short pause that leaves room for
     /// the chime. Its text is never logged.
     func speak(headline: String, completion: @escaping @MainActor () -> Void)
+    /// Speaks the fixed grouped phrase "N things finished" with the built-in voice, after the same
+    /// pause as a headline.
+    func speak(finished count: Int, completion: @escaping @MainActor () -> Void)
     func stop()
 }
 
@@ -262,6 +265,8 @@ public final class SessionController: ObservableObject {
         var interrupted = false
         /// `user.heard` was sent for it. It is sent once per turn.
         var reported = false
+        /// It answers `news.details`. Urgent news waits for it.
+        var details = false
     }
     private var reply: Reply?
     /// A finalized transcript waiting for the interrupted reply's `agent.cancelled` or `agent.done`.
@@ -275,10 +280,18 @@ public final class SessionController: ObservableObject {
     /// Unheard `news.item`s of this connection, in arrival order. The server drops its pending
     /// news when the connection closes and sends it again later, so they go with it.
     private var news: [ResponseAccumulator.NewsItem] = []
-    /// The item whose chime or headline is playing.
-    private var headline: ResponseAccumulator.NewsItem?
-    /// The last item heard. Only the first utterance after it may answer `details` or `later`.
-    private var answerID: String?
+    /// The items whose chime and headline, or grouped phrase, are playing.
+    private var announcing: [ResponseAccumulator.NewsItem] = []
+    /// The items last heard, in arrival order. Only the first utterance after them may answer
+    /// `details` or `later`.
+    private var answerIDs: [String] = []
+    /// Grouped items whose `news.details` is still to be sent, one after each details reply.
+    private var detailsQueue: [String] = []
+    /// Items heard while a reply was in flight. Their `news.heard` follows that reply's `user.heard`.
+    private var heardLater: [String] = []
+    /// Reply audio (and its sentence) that arrived while an urgent headline played during the wait.
+    private var holdingAudio = false
+    private var heldAudio: [(Data, Int)] = []
 
     public init(defaults: UserDefaults = .standard, transport: ConversationTransport,
                 recognition: SpeechCapture, timer: CaptureTimer, silenceTimer: CaptureTimer,
@@ -597,6 +610,7 @@ public final class SessionController: ObservableObject {
             recognition.cancel()
             state = .ready
         } else {
+            playUrgentIfDue()
             // While a reply is in progress, listening resumes after it finishes.
             if state == .playing { Task { @MainActor [weak self] in await self?.startOverlapCapture() } }
             Task { @MainActor [weak self] in await self?.resumeListeningIfActive() }
@@ -641,11 +655,13 @@ public final class SessionController: ObservableObject {
         if historyFullPending { return historyFull() }
         overlapCaptureID = nil
         stopStatus()
+        detailsQueue = []
         reportHeard(heardCount())
         reply?.interrupted = true
         if current.networkFinished {
             // Nothing more will arrive.
             clearReply()
+            sendHeardLater()
         } else {
             let pending = playback
             playback = nil
@@ -668,6 +684,12 @@ public final class SessionController: ObservableObject {
         guard state == .waiting || state == .playing, let current = reply, !current.interrupted else { return }
         if historyFullPending { return historyFull() }
         log("Audio route changed during a reply")
+        cutReply(current, connection: connection)
+    }
+
+    /// Drops the rest of a playing reply with the cut-off rules: the route changed or urgent news came.
+    private func cutReply(_ current: Reply, connection: UUID) {
+        detailsQueue = []
         reportHeard(heardCount())
         reply?.interrupted = true
         let pending = playback
@@ -675,6 +697,7 @@ public final class SessionController: ObservableObject {
         pending?.cancel()
         if current.networkFinished {
             clearReply()
+            sendHeardLater()
         } else {
             player.stop()
         }
@@ -723,8 +746,10 @@ public final class SessionController: ObservableObject {
         }
         guard isConversationActive else { return }
         isConversationActive = false
+        dropHeldAudio()
         stopHeadline()
-        answerID = nil
+        answerIDs = []
+        detailsQueue = []
         conversationStartedAt = nil
         cancelOverlapCapture()
         heldText = nil
@@ -740,7 +765,10 @@ public final class SessionController: ObservableObject {
         timer.cancel()
         silenceTimer.cancel()
         recognition.cancel()
-        if reply != nil, !historyFullPending { reportHeard(heardCount()) }
+        if reply != nil, !historyFullPending {
+            reportHeard(heardCount())
+            sendHeardLater()
+        }
         clearReply()
         if state == .recording || state == .waiting || state == .playing { state = .ready }
     }
@@ -810,8 +838,10 @@ public final class SessionController: ObservableObject {
     private func captureFailed(_ error: Error?) {
         log("Speech permission or recognition failed")
         self.error = .capture((error as? SpeechCaptureError) ?? .recognitionFailed)
+        dropHeldAudio()
         stopHeadline()
-        answerID = nil
+        answerIDs = []
+        detailsQueue = []
         // A failing recognizer must not retry in a loop.
         endCall(failed: true)
         isConversationActive = false
@@ -832,7 +862,10 @@ public final class SessionController: ObservableObject {
         if let reply, !reply.networkFinished {
             disconnect(failed: true)
         } else {
-            if reply != nil, !historyFullPending { reportHeard(heardCount()) }
+            if reply != nil, !historyFullPending {
+                reportHeard(heardCount())
+                sendHeardLater()
+            }
             clearReply()
         }
     }
@@ -875,9 +908,9 @@ public final class SessionController: ObservableObject {
             await resumeListeningIfActive()
             return
         }
-        // Only the first utterance after a headline may answer it, as the whole utterance.
-        let answer = answerID
-        answerID = nil
+        // Only the first utterance after a headline or group may answer it, as the whole utterance.
+        let answers = answerIDs
+        answerIDs = []
         let word = String(text.lowercased().filter { $0.isLetter || $0.isNumber })
         guard text.utf8.count <= Self.maxTextBytes else {
             log("Recognized text exceeds \(Self.maxTextBytes) UTF-8 bytes")
@@ -893,8 +926,12 @@ public final class SessionController: ObservableObject {
             state = .waiting
             return
         }
-        if let answer, word == "details" { return await send(NewsFrame(type: "news.details", id: answer)) }
-        if answer != nil, word == "later" {
+        if let first = answers.first, word == "details" {
+            // A group's details follow one another, in arrival order.
+            detailsQueue = Array(answers.dropFirst())
+            return await send(NewsFrame(type: "news.details", id: first))
+        }
+        if !answers.isEmpty, word == "later" {
             state = .ready
             return await resumeListeningIfActive()
         }
@@ -919,7 +956,8 @@ public final class SessionController: ObservableObject {
             await heard.value
             guard connectionID == connection else { return }
         }
-        let pendingReply = Reply()
+        var pendingReply = Reply()
+        pendingReply.details = (frame as? NewsFrame)?.type == "news.details"
         do {
             let data = try JSONEncoder().encode(frame)
             guard data.count <= 32768 else {
@@ -934,6 +972,8 @@ public final class SessionController: ObservableObject {
             historyFullPending = false
             state = .waiting
             try await transport.send(text: String(decoding: data, as: UTF8.self))
+            // Urgent news held behind the utterance plays now, before the reply.
+            if connectionID == connection, reply?.id == pendingReply.id { playUrgentIfDue() }
         } catch {
             guard connectionID == connection, reply?.id == pendingReply.id else { return }
             let failure = error as NSError
@@ -955,6 +995,7 @@ public final class SessionController: ObservableObject {
                     if let item = try ResponseAccumulator.news(frame) {
                         self.news.append(item)
                         self.playNewsIfQuiet()
+                        self.playUrgentIfDue()
                         continue
                     }
                     // The server answers `news.heard` this way when history is full.
@@ -987,34 +1028,13 @@ public final class SessionController: ObservableObject {
                     case .audio(let pcm):
                         // The user spoke over this reply: validated above, never played.
                         if reply.interrupted { break }
-                        // The first chunk prepares the player. Its start callback marks Playing.
-                        do {
-                            if !reply.playerBegun {
-                                // No status is spoken once reply audio starts.
-                                self.stopStatus()
-                                self.reply?.playerBegun = true
-                                try self.player.beginStream(onStarted: { [weak self] in
-                                    guard let self, self.connectionID == connection,
-                                          self.reply?.id == id else { return }
-                                    self.state = .playing
-                                    Task { @MainActor [weak self] in await self?.startOverlapCapture() }
-                                }, onFailure: { [weak self] in
-                                    guard let self, self.connectionID == connection,
-                                          self.reply?.id == id else { return }
-                                    self.playbackFailed()
-                                }, onRouteChange: { [weak self] in
-                                    guard let self, self.connectionID == connection,
-                                          self.reply?.id == id else { return }
-                                    self.playbackRouteChanged(connection: connection)
-                                })
-                            }
-                            guard self.reply?.id == id else { return }
-                            try self.player.enqueue(pcm: pcm, sentence: self.response.sentences - 1)
-                        } catch {
-                            guard self.reply?.id == id else { return }
-                            self.playbackFailed()
-                            return
+                        // An urgent headline is playing: the reply follows it.
+                        if self.holdingAudio {
+                            self.heldAudio.append((pcm, self.response.sentences - 1))
+                            break
                         }
+                        guard self.playAudio(pcm, sentence: self.response.sentences - 1,
+                                             connection: connection, reply: id) else { return }
                     case .historyFull:
                         self.historyFull()
                         return
@@ -1042,9 +1062,12 @@ public final class SessionController: ObservableObject {
                             await self.interruptedReplyFinished()
                             break
                         }
-                        guard reply.playerBegun else { throw ResponseError.invalid }
+                        guard reply.playerBegun || (self.holdingAudio && !self.heldAudio.isEmpty) else {
+                            throw ResponseError.invalid
+                        }
                         self.reply?.networkFinished = true
-                        self.finishPlayback(connection: connection, reply: id)
+                        // Held audio finishes playback once the urgent headline ends.
+                        if !self.holdingAudio { self.finishPlayback(connection: connection, reply: id) }
                     }
                 }
             } catch {
@@ -1072,44 +1095,144 @@ public final class SessionController: ObservableObject {
         Task { [transport] in try? await transport.send(text: #"{"type":"news.ready"}"#) }
     }
 
-    /// Plays the first unheard item's chime and headline at a quiet moment: listening with no
-    /// words yet in the utterance, no turn, reply or phrase running, and not muted.
+    /// Announces unheard news at a quiet moment: listening with no words yet in the utterance,
+    /// no turn, reply or phrase running, and not muted. An urgent item plays alone; two or more
+    /// others are grouped as "N things finished"; one plays its headline.
     private func playNewsIfQuiet() {
         guard isConversationActive, !isMuted, state == .recording, captureID != nil,
               !isFinalizing, !isPreparing, overlapCaptureID == nil, lastSpeechAt == nil,
-              reply == nil, heldText == nil, !statusSpeaking, headline == nil,
-              connectionLostID == nil, let item = news.first else { return }
-        headline = item
+              reply == nil, heldText == nil, !statusSpeaking, announcing.isEmpty,
+              connectionLostID == nil, let first = news.first else { return }
+        if let urgent = news.first(where: \.urgent) { return announce([urgent]) }
+        announce(news.count > 1 ? news : [first])
+    }
+
+    /// Urgent news does not wait for a quiet moment. It cuts off an ordinary reply that is
+    /// playing, and plays while a reply is awaited, holding its audio. It waits for words in the
+    /// utterance (until they are sent), an announcement, a details reply and mute.
+    private func playUrgentIfDue() {
+        guard isConversationActive, !isMuted, announcing.isEmpty, connectionLostID == nil,
+              let urgent = news.first(where: \.urgent),
+              let current = reply, !current.interrupted, !current.details, !historyFullPending else { return }
+        if current.playerBegun {
+            cutReply(current, connection: connectionID)
+        } else if state == .waiting {
+            stopStatus()
+            cancelOverlapCapture()
+            holdingAudio = true
+        } else { return }
+        announce([urgent])
+    }
+
+    private func announce(_ items: [ResponseAccumulator.NewsItem]) {
+        announcing = items
+        let ids = items.map(\.id)
+        let done: @MainActor () -> Void = { [weak self] in
+            guard let self, self.announcing.map(\.id) == ids else { return }
+            self.announced(ids)
+        }
         tones.play(.chime)
-        speaker.speak(headline: item.headline) { [weak self] in
-            guard let self, self.headline?.id == item.id else { return }
-            self.headline = nil
-            self.news.removeAll { $0.id == item.id }
-            self.answerID = item.id
-            // Chained after any earlier report; the next turn waits for this one.
-            let earlier = self.pendingHeard
-            let frame = (try? JSONEncoder().encode(NewsFrame(type: "news.heard", id: item.id))) ?? Data()
-            self.pendingHeard = Task { @MainActor [transport = self.transport] in
-                await earlier?.value
-                try? await transport.send(text: String(decoding: frame, as: UTF8.self))
-            }
-            self.playNewsIfQuiet()
+        if items.count > 1 {
+            speaker.speak(finished: items.count, completion: done)
+        } else {
+            speaker.speak(headline: items[0].headline, completion: done)
         }
     }
 
-    /// Stops a chime or headline that is playing. Its item stays first in line, unheard.
+    /// The announcement finished: each item is heard and joins history.
+    private func announced(_ ids: [String]) {
+        announcing = []
+        news.removeAll { ids.contains($0.id) }
+        answerIDs = ids
+        // The server closes on `news.heard` during a turn: it follows the reply's `user.heard`.
+        if reply != nil { heardLater += ids } else { ids.forEach(sendHeard) }
+        flushHeldAudio()
+        playNewsIfQuiet()
+        playUrgentIfDue()
+    }
+
+    /// Chained after any earlier report; the next turn waits for this one.
+    private func sendHeard(_ id: String) {
+        let earlier = pendingHeard
+        let frame = (try? JSONEncoder().encode(NewsFrame(type: "news.heard", id: id))) ?? Data()
+        pendingHeard = Task { @MainActor [transport] in
+            await earlier?.value
+            try? await transport.send(text: String(decoding: frame, as: UTF8.self))
+        }
+    }
+
+    /// Call right after a reply's `user.heard`.
+    private func sendHeardLater() {
+        let ids = heardLater
+        heardLater = []
+        ids.forEach(sendHeard)
+    }
+
+    /// Stops a chime, headline or grouped phrase that is playing. Its items stay in line, unheard.
     private func stopHeadline() {
-        guard headline != nil else { return }
-        headline = nil
+        guard !announcing.isEmpty else { return }
+        announcing = []
         speaker.stop()
         tones.stopTones()
+        flushHeldAudio()
+    }
+
+    /// Plays the reply audio held during an urgent headline, then finishes it if it has all arrived.
+    private func flushHeldAudio() {
+        guard holdingAudio else { return }
+        let held = heldAudio
+        dropHeldAudio()
+        guard let current = reply, !current.interrupted else { return }
+        let connection = connectionID
+        for (pcm, sentence) in held {
+            guard playAudio(pcm, sentence: sentence, connection: connection, reply: current.id) else { return }
+        }
+        if current.networkFinished, reply?.playerBegun == true { finishPlayback(connection: connection, reply: current.id) }
+    }
+
+    private func dropHeldAudio() {
+        holdingAudio = false
+        heldAudio = []
     }
 
     /// The connection is closing: the server drops its pending news and sends it again later.
     private func dropNews() {
+        detailsQueue = []
+        heardLater = []
+        dropHeldAudio()
         stopHeadline()
         news = []
-        answerID = nil
+        answerIDs = []
+    }
+
+    /// Plays one chunk of reply audio. The first chunk prepares the player; its start callback
+    /// marks Playing. False when playback failed or the reply changed.
+    private func playAudio(_ pcm: Data, sentence: Int, connection: UUID, reply id: UUID) -> Bool {
+        do {
+            if reply?.playerBegun == false {
+                // No status is spoken once reply audio starts.
+                stopStatus()
+                reply?.playerBegun = true
+                try player.beginStream(onStarted: { [weak self] in
+                    guard let self, self.connectionID == connection, self.reply?.id == id else { return }
+                    self.state = .playing
+                    Task { @MainActor [weak self] in await self?.startOverlapCapture() }
+                }, onFailure: { [weak self] in
+                    guard let self, self.connectionID == connection, self.reply?.id == id else { return }
+                    self.playbackFailed()
+                }, onRouteChange: { [weak self] in
+                    guard let self, self.connectionID == connection, self.reply?.id == id else { return }
+                    self.playbackRouteChanged(connection: connection)
+                })
+            }
+            guard reply?.id == id else { return false }
+            try player.enqueue(pcm: pcm, sentence: sentence)
+            return true
+        } catch {
+            guard reply?.id == id else { return false }
+            playbackFailed()
+            return false
+        }
     }
 
     // MARK: Reconnecting
@@ -1309,7 +1432,7 @@ public final class SessionController: ObservableObject {
     /// not once it is interrupted and not while muted.
     private var statusAllowed: Bool {
         guard let reply, !reply.interrupted, !reply.playerBegun else { return false }
-        return !isMuted && state == .waiting
+        return !isMuted && state == .waiting && announcing.isEmpty
     }
 
     /// A newer status replaces one not yet spoken. Listening runs while a status is spoken.
@@ -1351,6 +1474,7 @@ public final class SessionController: ObservableObject {
     private func clearReply() {
         stopStatus()
         reply = nil
+        dropHeldAudio()
         let pending = playback
         playback = nil
         pending?.cancel()
@@ -1359,6 +1483,7 @@ public final class SessionController: ObservableObject {
 
     private func interruptedReplyFinished() async {
         clearReply()
+        sendHeardLater()
         if let text = heldText {
             heldText = nil
             await send(UserText(text: text))
@@ -1389,7 +1514,14 @@ public final class SessionController: ObservableObject {
                 }
                 // Every sentence played.
                 self.reportHeard(self.response.sentences)
+                let details = self.reply?.details == true
                 self.clearReply()
+                self.sendHeardLater()
+                if details, !self.detailsQueue.isEmpty {
+                    // The next grouped item's details follow at once; talking over one stops the rest.
+                    self.cancelOverlapCapture()
+                    return await self.send(NewsFrame(type: "news.details", id: self.detailsQueue.removeFirst()))
+                }
                 if let capture = self.overlapCaptureID, capture == self.captureID {
                     // The listening already running becomes the next turn, without a restart.
                     self.overlapCaptureID = nil

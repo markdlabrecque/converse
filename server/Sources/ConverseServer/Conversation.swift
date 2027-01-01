@@ -188,8 +188,9 @@ final class Conversation: @unchecked Sendable {
     private var heardWhileActive: Int?
     /// `agent.failed` was sent, so a report that arrives now answers it and cancels nothing.
     private var failureSent = false
-    /// One frame that arrived while the heard report was being stored, handled after it.
-    private var queuedText: String?
+    /// Frames that arrived while history was being stored (such as several `news.heard` in a row),
+    /// handled one at a time after it. At most `NewsBook.maxPending + 1`; one more closes.
+    private var queuedFrames: [String] = []
     private let socket: WebSocket
     /// Optional write boundary for deterministic slow/failing transport tests.
     private let sendFrame: ((String) -> EventLoopFuture<Void>)?
@@ -298,7 +299,11 @@ final class Conversation: @unchecked Sendable {
         let news = ConversationProtocol.news(from: frame)
         if news == .ready { return newsReady() }
         // The next turn may follow the heard report before its history is written.
-        if state == .storing, queuedText == nil { queuedText = frame; return }
+        if state == .storing {
+            guard queuedFrames.count <= NewsBook.maxPending else { return close() }
+            queuedFrames.append(frame)
+            return
+        }
         guard state == .idle else { close(); return }
         switch news {
         case .heard(let id): return newsHeard(id)
@@ -449,14 +454,15 @@ final class Conversation: @unchecked Sendable {
         }
     }
 
-    /// Speaks the item's result (its headline when the result is empty) as a reply, without the agent.
+    /// Speaks the item's headline, then its result, as a reply without the agent. The newline keeps
+    /// the headline its own sentence.
     private func newsDetails(_ id: String) {
         guard let item = newsBook.item(id) else { return close() }
         let speaker = startTurn()
         logger.info("News details", metadata: ["resultBytes": "\(item.result.utf8.count)"])
         turn = Task {
             await self.speak(user: nil, speaker: speaker) { onText in
-                try await onText(item.result.isEmpty ? item.headline : item.result)
+                try await onText(item.result.isEmpty ? item.headline : item.headline + "\n" + item.result)
                 return true
             }
         }
@@ -617,10 +623,7 @@ final class Conversation: @unchecked Sendable {
     private func resumeIdle() {
         turn = nil
         state = .idle
-        if let next = queuedText {
-            queuedText = nil
-            receive(next)
-        }
+        if !queuedFrames.isEmpty { receive(queuedFrames.removeFirst()) }
     }
 
     /// Storing this turn would pass the cap, so nothing is stored. Either the agent was not
@@ -678,7 +681,7 @@ final class Conversation: @unchecked Sendable {
         state = .closed
         // A lost or replaced connection stores nothing.
         pending = nil
-        queuedText = nil
+        queuedFrames = []
         deadline.stop()
         turn?.cancel()
         turn = nil
