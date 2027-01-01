@@ -130,16 +130,21 @@ public protocol PhraseSpeaker: AnyObject {
     func speak(_ phrase: FixedPhrase, completion: @escaping @MainActor () -> Void)
     /// Speaks an agent status line with the built-in voice. Its text is never logged.
     func speak(text: String, completion: @escaping @MainActor () -> Void)
+    /// Speaks a news headline with the built-in voice after a short pause that leaves room for
+    /// the chime. Its text is never logged.
+    func speak(headline: String, completion: @escaping @MainActor () -> Void)
     func stop()
 }
 
-/// The two short listening tones. They are fixed, never logged and never sent to the server.
-public enum ListeningTone: Hashable { case submitted, bargeIn }
+/// The short listening tones and the news chime. They are fixed, never logged and never sent to the server.
+public enum ListeningTone: Hashable { case submitted, bargeIn, chime }
 
 /// Plays a listening tone. Playing never blocks and a failure never ends the call.
 @MainActor
 public protocol TonePlayer: AnyObject {
     func play(_ tone: ListeningTone)
+    /// Stops a tone that is playing.
+    func stopTones()
 }
 
 @MainActor
@@ -267,6 +272,13 @@ public final class SessionController: ObservableObject {
     private var statusSpeaking = false
     /// The newest status that arrived while another was spoken; it replaces any older one.
     private var pendingStatus: String?
+    /// Unheard `news.item`s of this connection, in arrival order. The server drops its pending
+    /// news when the connection closes and sends it again later, so they go with it.
+    private var news: [ResponseAccumulator.NewsItem] = []
+    /// The item whose chime or headline is playing.
+    private var headline: ResponseAccumulator.NewsItem?
+    /// The last item heard. Only the first utterance after it may answer `details` or `later`.
+    private var answerID: String?
 
     public init(defaults: UserDefaults = .standard, transport: ConversationTransport,
                 recognition: SpeechCapture, timer: CaptureTimer, silenceTimer: CaptureTimer,
@@ -375,6 +387,7 @@ public final class SessionController: ObservableObject {
             connectTimer.cancel()
             state = .ready
             startReceiving(connection: id)
+            sendNewsReady()
         } catch {
             guard connectionID == id else { return }
             connectTimer.cancel()
@@ -429,6 +442,7 @@ public final class SessionController: ObservableObject {
         windowTimer.cancel()
         connectTimer.cancel()
         speaker.stop()
+        dropNews()
         reconnectWindowID = nil
         connectionLostID = nil
         startRequestID = nil
@@ -563,6 +577,7 @@ public final class SessionController: ObservableObject {
         isMuted = muted
         if muted {
             stopStatus()
+            stopHeadline()
             cancelOverlapCapture()
             // Discard a transcript held for an interrupted reply. The reply keeps draining.
             if heldText != nil {
@@ -708,6 +723,8 @@ public final class SessionController: ObservableObject {
         }
         guard isConversationActive else { return }
         isConversationActive = false
+        stopHeadline()
+        answerID = nil
         conversationStartedAt = nil
         cancelOverlapCapture()
         heldText = nil
@@ -754,6 +771,7 @@ public final class SessionController: ObservableObject {
             isFinalizing = false
             isPreparing = false
             scheduleCaptureLimit(capture: id)
+            playNewsIfQuiet()
         } catch {
             guard captureID == id else { return }
             captureFailed(error)
@@ -764,6 +782,7 @@ public final class SessionController: ObservableObject {
     // after speech has been heard.
     private func speechDetected(capture id: UUID) {
         guard state == .recording, !isFinalizing else { return }
+        stopHeadline()
         lastSpeechAt = now()
         scheduleSilence(capture: id)
     }
@@ -791,6 +810,8 @@ public final class SessionController: ObservableObject {
     private func captureFailed(_ error: Error?) {
         log("Speech permission or recognition failed")
         self.error = .capture((error as? SpeechCaptureError) ?? .recognitionFailed)
+        stopHeadline()
+        answerID = nil
         // A failing recognizer must not retry in a loop.
         endCall(failed: true)
         isConversationActive = false
@@ -854,6 +875,10 @@ public final class SessionController: ObservableObject {
             await resumeListeningIfActive()
             return
         }
+        // Only the first utterance after a headline may answer it, as the whole utterance.
+        let answer = answerID
+        answerID = nil
+        let word = String(text.lowercased().filter { $0.isLetter || $0.isNumber })
         guard text.utf8.count <= Self.maxTextBytes else {
             log("Recognized text exceeds \(Self.maxTextBytes) UTF-8 bytes")
             self.error = .tooLong
@@ -868,14 +893,25 @@ public final class SessionController: ObservableObject {
             state = .waiting
             return
         }
-        await send(text)
+        if let answer, word == "details" { return await send(NewsFrame(type: "news.details", id: answer)) }
+        if answer != nil, word == "later" {
+            state = .ready
+            return await resumeListeningIfActive()
+        }
+        await send(UserText(text: text))
     }
 
-    private func send(_ text: String) async {
-        struct UserText: Encodable {
-            let type = "user.text"
-            let text: String
-        }
+    private struct UserText: Encodable {
+        let type = "user.text"
+        let text: String
+    }
+    private struct NewsFrame: Encodable {
+        let type: String
+        let id: String
+    }
+
+    /// Starts a turn with `user.text` or `news.details`.
+    private func send<Frame: Encodable>(_ frame: Frame) async {
         let connection = connectionID
         // The heard report for the previous turn always goes first.
         if let heard = pendingHeard {
@@ -885,7 +921,7 @@ public final class SessionController: ObservableObject {
         }
         let pendingReply = Reply()
         do {
-            let data = try JSONEncoder().encode(UserText(text: text))
+            let data = try JSONEncoder().encode(frame)
             guard data.count <= 32768 else {
                 log("Outgoing frame exceeds 32768 UTF-8 bytes")
                 self.error = .tooLong
@@ -915,6 +951,18 @@ public final class SessionController: ObservableObject {
                 while !Task.isCancelled {
                     let frame = try await transport.receive()
                     guard let self, self.connectionID == connection, !Task.isCancelled else { return }
+                    // News may arrive at any time, also during a turn; it is held until a quiet moment.
+                    if let item = try ResponseAccumulator.news(frame) {
+                        self.news.append(item)
+                        self.playNewsIfQuiet()
+                        continue
+                    }
+                    // The server answers `news.heard` this way when history is full.
+                    if self.reply == nil, ResponseAccumulator.isHistoryFull(frame) {
+                        self.transport.onDisconnect = nil
+                        self.historyFull()
+                        return
+                    }
                     // A spoken reply that could not be stored: no reconnect when the server closes,
                     // and the conversation ends once the reply has finished playing.
                     if self.response.finishedReply, (try? self.response.consume(frame)) == .historyFull {
@@ -1017,6 +1065,53 @@ public final class SessionController: ObservableObject {
         }
     }
 
+    // MARK: News
+
+    /// Opts this connection in to news. Not awaited: a failed send surfaces like any other.
+    private func sendNewsReady() {
+        Task { [transport] in try? await transport.send(text: #"{"type":"news.ready"}"#) }
+    }
+
+    /// Plays the first unheard item's chime and headline at a quiet moment: listening with no
+    /// words yet in the utterance, no turn, reply or phrase running, and not muted.
+    private func playNewsIfQuiet() {
+        guard isConversationActive, !isMuted, state == .recording, captureID != nil,
+              !isFinalizing, !isPreparing, overlapCaptureID == nil, lastSpeechAt == nil,
+              reply == nil, heldText == nil, !statusSpeaking, headline == nil,
+              connectionLostID == nil, let item = news.first else { return }
+        headline = item
+        tones.play(.chime)
+        speaker.speak(headline: item.headline) { [weak self] in
+            guard let self, self.headline?.id == item.id else { return }
+            self.headline = nil
+            self.news.removeAll { $0.id == item.id }
+            self.answerID = item.id
+            // Chained after any earlier report; the next turn waits for this one.
+            let earlier = self.pendingHeard
+            let frame = (try? JSONEncoder().encode(NewsFrame(type: "news.heard", id: item.id))) ?? Data()
+            self.pendingHeard = Task { @MainActor [transport = self.transport] in
+                await earlier?.value
+                try? await transport.send(text: String(decoding: frame, as: UTF8.self))
+            }
+            self.playNewsIfQuiet()
+        }
+    }
+
+    /// Stops a chime or headline that is playing. Its item stays first in line, unheard.
+    private func stopHeadline() {
+        guard headline != nil else { return }
+        headline = nil
+        speaker.stop()
+        tones.stopTones()
+    }
+
+    /// The connection is closing: the server drops its pending news and sends it again later.
+    private func dropNews() {
+        stopHeadline()
+        news = []
+        answerID = nil
+    }
+
     // MARK: Reconnecting
 
     /// A drop during an active conversation is retried; anything else takes `fallback`.
@@ -1047,6 +1142,7 @@ public final class SessionController: ObservableObject {
         isPreparing = false
         timer.cancel()
         silenceTimer.cancel()
+        dropNews()
         recognition.cancel()
         heldText = nil
         pendingHeard = nil
@@ -1091,6 +1187,7 @@ public final class SessionController: ObservableObject {
             speaker.stop()
             state = .ready
             startReceiving(connection: id)
+            sendNewsReady()
             if let call = callID { self.call.setReconnecting(id: call, false) }
             await resumeListeningIfActive()
         } catch {
@@ -1128,6 +1225,7 @@ public final class SessionController: ObservableObject {
         isPreparing = false
         timer.cancel()
         silenceTimer.cancel()
+        dropNews()
         recognition.cancel()
         heldText = nil
         pendingHeard = nil
@@ -1263,7 +1361,7 @@ public final class SessionController: ObservableObject {
         clearReply()
         if let text = heldText {
             heldText = nil
-            await send(text)
+            await send(UserText(text: text))
         }
     }
 
@@ -1297,6 +1395,7 @@ public final class SessionController: ObservableObject {
                     self.overlapCaptureID = nil
                     self.state = .recording
                     self.scheduleCaptureLimit(capture: capture)
+                    self.playNewsIfQuiet()
                     return
                 }
                 self.state = .ready

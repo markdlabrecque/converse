@@ -8,7 +8,7 @@ final class PCMPlayer: ConversationPlayer, TonePlayer {
     private var toneNode: AVAudioPlayerNode?
     private let toneBuffers: [ListeningTone: AVAudioPCMBuffer] = {
         var buffers: [ListeningTone: AVAudioPCMBuffer] = [:]
-        for tone in [ListeningTone.submitted, .bargeIn] { buffers[tone] = PCMPlayer.makeToneBuffer(tone) }
+        for tone in [ListeningTone.submitted, .bargeIn, .chime] { buffers[tone] = PCMPlayer.makeToneBuffer(tone) }
         return buffers
     }()
     private let lifetime = PCMPlaybackLifetime()
@@ -89,15 +89,24 @@ final class PCMPlayer: ConversationPlayer, TonePlayer {
         toneNode.play()
     }
 
+    /// Stops a tone that is playing. Named apart from `stop()`, which stops the reply.
+    func stopTones() {
+        toneNode?.stop()
+    }
+
     /// Synthesizes a tone in the reply format: submitted is two 70 ms notes (660 then 880 Hz)
-    /// with a 20 ms gap; barge-in is one 120 ms note at 440 Hz. 5 ms linear fades, amplitude 0.25.
+    /// with a 20 ms gap; barge-in is one 120 ms note at 440 Hz; the news chime is two bell-like notes
+    /// (784 Hz for 120 ms, then 1047 Hz for 180 ms) with a 30 ms gap. 5 ms linear fades, amplitude 0.25.
     static func makeToneBuffer(_ tone: ListeningTone) -> AVAudioPCMBuffer? {
         let rate = 24000.0
         let notes: [(hz: Double, seconds: Double)]
-        let gap = 0.020
+        var gap = 0.020
         switch tone {
         case .submitted: notes = [(660, 0.070), (880, 0.070)]
         case .bargeIn: notes = [(440, 0.120)]
+        case .chime:
+            notes = [(784, 0.120), (1047, 0.180)]
+            gap = 0.030
         }
         var samples: [Float] = []
         for (index, note) in notes.enumerated() {

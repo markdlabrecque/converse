@@ -2,8 +2,8 @@ import AVFoundation
 import ConverseCore
 import OSLog
 
-/// Speaks Converse's fixed phrases and agent status lines with the system voice, through the
-/// call's audio session. Status text is never logged.
+/// Speaks Converse's fixed phrases, agent status lines and news headlines with the system voice, through the
+/// call's audio session. Status and headline text is never logged.
 @MainActor
 final class SystemPhraseSpeaker: NSObject, PhraseSpeaker, AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
@@ -22,8 +22,18 @@ final class SystemPhraseSpeaker: NSObject, PhraseSpeaker, AVSpeechSynthesizerDel
     }
 
     func speak(text: String, completion: @escaping @MainActor () -> Void) {
+        speak(text: text, delay: 0, completion: completion)
+    }
+
+    /// Starts after the chime (about 330 ms) has played.
+    func speak(headline: String, completion: @escaping @MainActor () -> Void) {
+        speak(text: headline, delay: 0.4, completion: completion)
+    }
+
+    private func speak(text: String, delay: TimeInterval, completion: @escaping @MainActor () -> Void) {
         stop()
         let utterance = AVSpeechUtterance(string: text)
+        utterance.preUtteranceDelay = delay
         current = utterance
         self.completion = completion
         synthesizer.speak(utterance)

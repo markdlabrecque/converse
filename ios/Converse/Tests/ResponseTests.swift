@@ -839,6 +839,8 @@ private final class ResponseTransport: ConversationTransport {
     var completedReceives = 0
     func connect(to url: URL) async throws { connects += 1 }
     func send(text: String) async throws {
+        // The news opt-in on each connection is covered by NewsTests.
+        if text == #"{"type":"news.ready"}"# { return }
         sent.append(text)
         events.signal()
     }

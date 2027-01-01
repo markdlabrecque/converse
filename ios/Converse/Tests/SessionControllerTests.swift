@@ -2406,7 +2406,7 @@ final class FakeCall: ConversationCall {
 }
 
 @MainActor
-private final class FakeTransport: ConversationTransport {
+final class FakeTransport: ConversationTransport {
     var onDisconnect: ((DisconnectReason) -> Void)?
     var connects = 0
     var disconnects = 0
@@ -2444,7 +2444,10 @@ private final class FakeTransport: ConversationTransport {
             try await Task.sleep(nanoseconds: 2_000_000)
         }
     }
+    /// `news.ready` frames, kept out of `sent`.
+    var readies = 0
     func send(text: String) async throws {
+        if text == #"{"type":"news.ready"}"# { readies += 1; return }
         if let sendError { throw sendError }
         sent.append(text)
         onSend?()
@@ -2453,7 +2456,7 @@ private final class FakeTransport: ConversationTransport {
 }
 
 @MainActor
-private final class FakeSpeech: SpeechCapture {
+final class FakeSpeech: SpeechCapture {
     let events = AsyncTestGate()
     var starts = 0
     var cancels = 0
@@ -2499,7 +2502,7 @@ private final class FakeSpeech: SpeechCapture {
 }
 
 @MainActor
-private final class FakeTimer: CaptureTimer {
+final class FakeTimer: CaptureTimer {
     var seconds: TimeInterval?
     var schedules = 0
     var action: (() -> Void)?
@@ -2517,7 +2520,7 @@ private final class FakeTimer: CaptureTimer {
 }
 
 @MainActor
-private final class FakePlayer: ConversationPlayer {
+final class FakePlayer: ConversationPlayer {
     var opens = 0
     var closes = 0
     var failOpen = false
@@ -2578,7 +2581,9 @@ private final class FakePlayer: ConversationPlayer {
 @MainActor
 final class FakeTones: TonePlayer {
     private(set) var plays: [ListeningTone] = []
+    private(set) var stops = 0
     func play(_ tone: ListeningTone) { plays.append(tone) }
+    func stopTones() { stops += 1 }
 }
 
 /// Records phrases and holds their completions until the test finishes them.
@@ -2586,6 +2591,7 @@ final class FakeTones: TonePlayer {
 final class FakeSpeaker: PhraseSpeaker {
     private(set) var phrases: [FixedPhrase] = []
     private(set) var texts: [String] = []
+    private(set) var headlines: [String] = []
     private(set) var stops = 0
     var onStop: (() -> Void)?
     private var completions: [@MainActor () -> Void] = []
@@ -2595,6 +2601,10 @@ final class FakeSpeaker: PhraseSpeaker {
     }
     func speak(_ phrase: FixedPhrase, completion: @escaping @MainActor () -> Void) {
         phrases.append(phrase)
+        completions.append(completion)
+    }
+    func speak(headline: String, completion: @escaping @MainActor () -> Void) {
+        headlines.append(headline)
         completions.append(completion)
     }
     func stop() {
