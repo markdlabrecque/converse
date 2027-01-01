@@ -30,6 +30,11 @@ final class SystemPhraseSpeaker: NSObject, PhraseSpeaker, AVSpeechSynthesizerDel
         speak(text: headline, delay: 0.4, completion: completion)
     }
 
+    /// The grouped announcement, also after the chime.
+    func speak(finished count: Int, completion: @escaping @MainActor () -> Void) {
+        speak(text: "\(count) things finished", delay: 0.4, completion: completion)
+    }
+
     private func speak(text: String, delay: TimeInterval, completion: @escaping @MainActor () -> Void) {
         stop()
         let utterance = AVSpeechUtterance(string: text)
