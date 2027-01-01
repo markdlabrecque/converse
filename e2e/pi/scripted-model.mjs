@@ -1,46 +1,19 @@
-// Scripted model for Pi Roam's testing server, and the values the phone expects.
-// MADE UP: written by hand for this check, not output of any real model.
-//
-// ASSUMED FORMAT: @earendil-works/pi-roam 1.12.0 could not be installed where this was
-// written (no network), so the shape of `script` below follows the plan, not pi-roam's
-// documentation. If the testing server expects another shape, change only this file and
-// PI_ROAM in start.mjs. See README.md, "Assumptions to check".
+// What the scripted model says, and the values the phone expects.
+// MADE UP: written by hand for this check, not output of any real model. Pi Roam's test model
+// plays these answers in turn, so the real adapter and agent harness run around them.
 
 /** The text the phone sends. */
 export const USER_TEXT = 'Please check the backups.';
-/** The tool call the adapter is expected to report as a converse.status line. */
-export const TOOL_CALL = { name: 'check_backups', arguments: { volumes: 3 } };
-/** The reply, streamed in several deltas; two sentences by the server's rules. */
-export const REPLY_DELTAS = ['First sen', 'tence here. ', 'Second sen', 'tence here.'];
-export const REPLY = REPLY_DELTAS.join('');
-/** The plugin-authored input the test submits; it finishes a job, which becomes news. */
-export const PLUGIN_INPUT = {
-  plugin: 'pi-voice-mode',
-  kind: 'job.finished',
-  id: 'e2e-job-1',
-  headline: 'Backup finished',
-  result: 'All 3 volumes copied.',
-};
-export const HEADLINE = PLUGIN_INPUT.headline;
-
-/** What the testing server plays, turn by turn. */
-export const script = {
-  turns: [
-    {
-      // Turn 1 answers USER_TEXT: one tool call, then the reply in several deltas.
-      expectUserText: USER_TEXT,
-      steps: [
-        { type: 'tool_call', ...TOOL_CALL, result: 'ok' },
-        ...REPLY_DELTAS.map((text) => ({ type: 'text_delta', text })),
-        { type: 'stop' },
-      ],
-    },
-    {
-      // Turn 2 answers the plugin-authored input with the finished job's result.
-      expectPluginInput: PLUGIN_INPUT.kind,
-      steps: [{ type: 'text_delta', text: PLUGIN_INPUT.result }, { type: 'stop' }],
-    },
-  ],
-};
-
-export default script;
+/** The tool call the adapter reports as a converse.status line. */
+// The sleep keeps the run in the tool long enough for the adapter to see it and say so.
+export const TOOL_CALL = { name: 'bash', arguments: { command: 'sleep 2' } };
+/** The reply; two sentences by the server's rules. */
+export const REPLY = 'First sentence here. Second sentence here.';
+/** The message of the report nobody asked for, which makes the next answer news. */
+export const REPORT_TEXT = 'The backup job finished.';
+export const HEADLINE = 'Backup finished';
+export const RESULT = 'All 3 volumes copied.';
+/** The answer to the report: a headline line, then the result, as the adapter asks for it. */
+export const REPORT_ANSWER = `${HEADLINE}\n\n${RESULT}`;
+/** The key the adapter asks Converse for. Made up; the adapter listens on loopback only. */
+export const AGENT_KEY = 'e2e-converse-key-0123456789';

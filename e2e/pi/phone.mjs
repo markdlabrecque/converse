@@ -5,8 +5,8 @@ import Ajv from 'ajv/dist/2020.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { repoRoot } from './start.mjs';
-import { HEADLINE, PLUGIN_INPUT, REPLY, USER_TEXT } from './scripted-model.mjs';
+import { agentHeaders, repoRoot } from './start.mjs';
+import { HEADLINE, REPLY, USER_TEXT } from './scripted-model.mjs';
 
 export class StepError extends Error {
   constructor(step, message) { super(message); this.step = step; }
@@ -38,11 +38,11 @@ function frames(ws) {
   };
 }
 
-export async function phone({ serverUrl, adapterBase, historyDir, trigger, kokoro }) {
+export async function phone({ serverUrl, adapterBase, historyDir, report, kokoro }) {
   // Discovery, as the server will see it.
   const ajv = new Ajv({ strict: false });
   const schema = JSON.parse(readFileSync(path.join(repoRoot, 'protocol/schemas/discovery.schema.json'), 'utf8'));
-  const res = await fetch(`${adapterBase}/converse`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
+  const res = await fetch(`${adapterBase}/converse`, { headers: agentHeaders, signal: AbortSignal.timeout(5000) }).catch(() => null);
   check('discovery', res?.status === 200, `GET <base>/converse answered ${res?.status ?? 'nothing'}`);
   check('discovery', ajv.validate(schema, await res.json().catch(() => null)), 'answer does not match discovery.schema.json');
 
@@ -76,10 +76,10 @@ export async function phone({ serverUrl, adapterBase, historyDir, trigger, kokor
     check('speech', kokoro.state.requests >= sentences.length, `fake Kokoro got ${kokoro.state.requests} speech requests for ${sentences.length} sentences`);
     ws.send(JSON.stringify({ type: 'user.heard', sentences: sentences.length }));
 
-    // (b) One announced result, from a plugin-authored input.
-    if (trigger) {
-      const r = await fetch(trigger, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(PLUGIN_INPUT), signal: AbortSignal.timeout(10_000) }).catch(() => null);
-      check('trigger', r?.ok, `plugin-authored input answered ${r?.status ?? 'nothing'}`);
+    // (b) One announced result, from a report nobody asked for.
+    if (report) {
+      const r = await fetch(report, { method: 'POST', signal: AbortSignal.timeout(10_000) }).catch(() => null);
+      check('report', r?.ok, `the report answered ${r?.status ?? 'nothing'}`);
     }
     const item = await f.next('news', (x) => x.type === 'news.item', 60_000);
     check('news', item.headline === HEADLINE && item.source === 'agent' && item.urgent === false, 'news.item headline, source or urgent differs from the script');

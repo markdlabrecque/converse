@@ -86,14 +86,15 @@ The same command works on an Apple Silicon Mac. Docker must be running; the firs
 
 ## Pi (reference adapter)
 
-[pi-voice-mode](https://github.com/markdlabrecque/pi-voice-mode) is the reference adapter and the worked example of one: a separate program, loaded into [Pi](https://github.com/earendil-works/pi) as an extension through Pi's public surface, that presents the OpenAI-compatible endpoint and the [Converse extension protocol](../protocol/README.md) (status, news and choices). Install and start it with Pi as its README describes, then point Converse at the base URL it serves, up to and including `/v1`, and the model name it documents:
+[pi-voice-mode](https://github.com/markdlabrecque/pi-voice-mode) is the reference adapter and the worked example of one: a [Pi Roam](https://github.com/earendil-works/pi) plugin that presents the OpenAI-compatible endpoint and the [Converse extension protocol](../protocol/README.md) (status, news and choices). Install it and set its key and session as the "Converse" part of its README describes, then point Converse at it:
 
 ```sh
-export CONVERSE_AGENT_BASE_URL=http://127.0.0.1:<adapter-port>/v1
-export CONVERSE_AGENT_MODEL=<model name from the pi-voice-mode README>
+export CONVERSE_AGENT_BASE_URL=http://127.0.0.1:<pi-roam-port>/x/mark.voice/v1
+export CONVERSE_AGENT_MODEL=pi
+export CONVERSE_AGENT_API_KEY=<CONVERSE_KEY from the adapter's .env>
 ```
 
-Then start the server as in [Run](#run); on Linux, use [Kokoro](#kokoro-speech-optional-sidecar) for speech. The [`Pi adapter` CI job](../e2e/pi/README.md) is meant to check every pull request against one pinned pi-voice-mode commit (the pin is not set yet, so it does not pass today), with a scripted model and a fake Kokoro server: one streamed turn, one status and one announced result.
+Then start the server as in [Run](#run); on Linux, use [Kokoro](#kokoro-speech-optional-sidecar) for speech. The [`Pi adapter` CI job](../e2e/pi/README.md) checks every pull request against one pinned pi-voice-mode commit, with a scripted model and a fake Kokoro server: one streamed turn, one status and one announced result.
 
 ## Hermes (historical)
 

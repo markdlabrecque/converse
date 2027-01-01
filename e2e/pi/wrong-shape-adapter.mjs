@@ -4,12 +4,12 @@
 // leaves out `urgent`, so the server drops both and the phone never gets agent.status or
 // news.item. With --well-shaped it sends both correctly, which shows the harness can pass.
 import http from 'node:http';
-import { HEADLINE, PLUGIN_INPUT, REPLY_DELTAS } from './scripted-model.mjs';
+import { HEADLINE, REPLY, RESULT } from './scripted-model.mjs';
 
 const well = process.argv.includes('--well-shaped');
 const port = Number(process.env.E2E_ADAPTER_PORT);
 const status = well ? { text: 'Checking the backups' } : { message: 'Checking the backups' };
-const item = { id: PLUGIN_INPUT.id, headline: HEADLINE, result: PLUGIN_INPUT.result, source: 'agent', ...(well ? { urgent: false } : {}) };
+const item = { id: 'e2e-job-1', headline: HEADLINE, result: RESULT, source: 'agent', ...(well ? { urgent: false } : {}) };
 let acked = false;
 const sse = (res) => res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
 
@@ -21,7 +21,7 @@ http.createServer((req, res) => {
     return req.on('end', async () => {
       sse(res);
       res.write(`event: converse.status\ndata: ${JSON.stringify(status)}\n\n`);
-      for (const content of REPLY_DELTAS) {
+      for (const content of REPLY.split(/(?<= )/)) {
         await new Promise((r) => setTimeout(r, 20));
         res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\n\n`);
       }

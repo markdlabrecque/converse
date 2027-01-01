@@ -4,7 +4,7 @@
   "type": "module",
   "description": "End-to-end check of Converse against the pi-voice-mode reference adapter",
   "engines": {
-    "node": ">=22"
+    "node": ">=26.15.1"
   },
   "scripts": {
     "test": "node --test pi-adapter.test.mjs"
