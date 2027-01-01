@@ -26,14 +26,17 @@ final class PCMPlayerTests: XCTestCase {
         let player = PCMPlayer()
         player.play(.submitted)
         player.play(.bargeIn)
+        player.play(.chime)
+        player.stopTones()
         XCTAssertEqual(player.enginesCreated, 0)
     }
 
     func testTonesAreShortAndQuiet() throws {
-        for tone in [ListeningTone.submitted, .bargeIn] {
+        // The news chime is longer: 120 ms, a 30 ms gap, then 180 ms.
+        for (tone, limit) in [(ListeningTone.submitted, 0.25), (.bargeIn, 0.25), (.chime, 0.35)] {
             let buffer = try XCTUnwrap(PCMPlayer.makeToneBuffer(tone))
             XCTAssertEqual(buffer.format.sampleRate, 24000)
-            XCTAssertLessThan(Double(buffer.frameLength) / 24000, 0.25)
+            XCTAssertLessThan(Double(buffer.frameLength) / 24000, limit)
             let samples = try XCTUnwrap(buffer.floatChannelData?[0])
             let peak = (0..<Int(buffer.frameLength)).map { abs(samples[$0]) }.max() ?? 0
             XCTAssertGreaterThan(peak, 0.1)

@@ -263,7 +263,9 @@ private final class SpeechTestTransport: ConversationTransport {
         try await Task.sleep(nanoseconds: UInt64.max)
         throw CancellationError()
     }
-    func send(text: String) async throws { sent.append(text) }
+    func send(text: String) async throws {
+        if text != #"{"type":"news.ready"}"# { sent.append(text) }
+    }
     func disconnect() {}
 }
 

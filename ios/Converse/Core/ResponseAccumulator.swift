@@ -98,6 +98,40 @@ struct ResponseAccumulator {
         }
     }
 
+    /// One `news.item` frame: finished work the agent reports. The result stays on the server.
+    struct NewsItem: Equatable {
+        let id: String
+        let headline: String
+        let urgent: Bool
+    }
+
+    /// Nil when the frame is not a `news.item`. Throws unless its keys are exactly
+    /// type/id/headline/source/urgent, the id is 1–64 characters `!`–`~`, the headline is
+    /// 1–80 characters and not blank, source is agent or outside, and urgent is a boolean.
+    static func news(_ frame: URLSessionWebSocketTask.Message) throws -> NewsItem? {
+        struct Head: Decodable { let type: String }
+        struct Wire: Decodable { let id, headline, source: String; let urgent: Bool }
+        guard case .string(let text) = frame, text.utf8.count <= 32768,
+              let head = try? JSONDecoder().decode(Head.self, from: Data(text.utf8)),
+              head.type == "news.item" else { return nil }
+        guard let message = try? JSONDecoder().decode(Message.self, from: Data(text.utf8)),
+              message.keys == ["type", "id", "headline", "source", "urgent"],
+              let wire = try? JSONDecoder().decode(Wire.self, from: Data(text.utf8)),
+              (1...64).contains(wire.id.unicodeScalars.count),
+              wire.id.unicodeScalars.allSatisfy({ (0x21...0x7E).contains($0.value) }),
+              (1...80).contains(wire.headline.unicodeScalars.count),
+              !wire.headline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              ["agent", "outside"].contains(wire.source) else { throw ResponseError.invalid }
+        return NewsItem(id: wire.id, headline: wire.headline, urgent: wire.urgent)
+    }
+
+    /// A `{"type":"history.full"}` frame with no other keys, for frames that arrive with no turn pending.
+    static func isHistoryFull(_ frame: URLSessionWebSocketTask.Message) -> Bool {
+        guard case .string(let text) = frame, text.utf8.count <= 32768,
+              let message = try? JSONDecoder().decode(Message.self, from: Data(text.utf8)) else { return false }
+        return message.type == "history.full" && message.keys == ["type"]
+    }
+
     private struct Message: Decodable {
         let type: String
         let text: String?
