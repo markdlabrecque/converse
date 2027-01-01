@@ -1,5 +1,7 @@
 # Hermes public-plugin reporting: telemetry, not settlement
 
+> **Historical.** This document is kept for the record. Hermes is no longer the reference adapter: the current reference adapter is Pi, through [pi-voice-mode](https://github.com/markdlabrecque/pi-voice-mode); see [the Pi section of the server README](../server/README.md#pi-reference-adapter).
+
 Source/document assessment for [issue 87](https://github.com/markdlabrecque/converse/issues/87), under [epic 61](https://github.com/markdlabrecque/converse/issues/61). **No plugin/receiver implementation, installation or runtime acceptance.** Bounded 6h human-equivalent scope: reuse/source mapping 2h, reporting/recovery contract 2h, recommendation/review 2h.
 
 **Status:** Hermes integration is deferred. This assessment is retained for reference; see the [current project priority](development.md#current-priority-finish-the-server-and-ios-app).

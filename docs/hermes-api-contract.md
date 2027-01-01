@@ -1,5 +1,7 @@
 # Installed Hermes contract: evidence and blocked integration
 
+> **Historical.** This document is kept for the record. Hermes is no longer the reference adapter: the current reference adapter is Pi, through [pi-voice-mode](https://github.com/markdlabrecque/pi-voice-mode); see [the Pi section of the server README](../server/README.md#pi-reference-adapter).
+
 **Deferred:** Both the basic and native Hermes integration are on hold. The current priority is [finishing the server and iOS app against the existing OpenAI-compatible endpoint](development.md#current-priority-finish-the-server-and-ios-app). The contract, recommendations and unresolved gates below are retained for reference if Hermes work resumes; they are not prerequisites for the current work.
 
 Evidence dates: initial inspection 2026-11-16; source-only follow-up and coordinator-supplied durable reconciliation 2026-11-17. Tracks [issue 62](https://github.com/markdlabrecque/converse/issues/62), under [epic 61](https://github.com/markdlabrecque/converse/issues/61).
