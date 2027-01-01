@@ -18,8 +18,11 @@ final class HeardTests: XCTestCase {
 
         func reply(to history: [ChatMessage], onText: (String) async throws -> Void) async throws {
             if history.last?.content == "wait" {
-                try await onText("One.\n")
-                do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { cancelled?.fulfill(); throw error }
+                // The phone can report before `onText` returns, so the cancellation can surface from either call.
+                do {
+                    try await onText("One.\n")
+                    try await Task.sleep(nanoseconds: 30_000_000_000)
+                } catch { cancelled?.fulfill(); throw error }
             }
             for piece in pieces { try await onText(piece) }
             if fails { throw AgentError.http(status: 500) }
