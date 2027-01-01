@@ -4,9 +4,10 @@ import XCTest
 /// The CarPlay screen is a pure function of session values.
 final class CarPlayScreenTests: XCTestCase {
     private func screen(_ state: SessionController.State, active: Bool = false, muted: Bool = false,
-                        configured: Bool = true, error: SessionError? = nil) -> CarPlayScreen {
+                        configured: Bool = true, error: SessionError? = nil,
+                        choices: StartChoices? = nil) -> CarPlayScreen {
         CarPlayScreen(state: state, isConversationActive: active, isMuted: muted,
-                      hasServerAddress: configured, error: error)
+                      hasServerAddress: configured, error: error, choices: choices)
     }
 
     private let allErrors: [SessionError] = [
@@ -61,6 +62,23 @@ final class CarPlayScreenTests: XCTestCase {
         XCTAssertEqual(screen(.ready), .voice(.ready))
     }
 
+    private let choices = StartChoices(json: Data(#"{"choices":[{"id":"c1","label":"Converse"}],"omitted":1}"#.utf8))!
+
+    func testIdleReadyWithChoicesShowsTheList() {
+        XCTAssertEqual(screen(.ready, choices: choices), .choose(choices))
+        XCTAssertEqual(screen(.disconnected, choices: choices), .choose(choices))
+        XCTAssertEqual(screen(.ready), .voice(.ready))
+        XCTAssertEqual(CarPlayScreen.choose(choices).text, "Ready")
+    }
+
+    func testChoicesNeverShowWhileConnectingInErrorNotSetUpOrActive() {
+        XCTAssertEqual(screen(.connecting, choices: choices), .voice(.connecting))
+        XCTAssertEqual(screen(.disconnected, error: .couldNotConnect, choices: choices), .error(.couldNotConnect))
+        XCTAssertEqual(screen(.disconnected, configured: false, choices: choices), .notSetUp)
+        XCTAssertEqual(screen(.ready, active: true, choices: choices), .voice(.listening))
+        XCTAssertEqual(screen(.reconnecting, active: true, choices: choices), .voice(.reconnecting))
+    }
+
     func testNotSetUpTextIsExact() {
         XCTAssertEqual(CarPlayScreen.notSetUpText, "Converse isn't set up yet")
         XCTAssertEqual(CarPlayScreen.notSetUp.text, "Converse isn't set up yet")
@@ -75,6 +93,7 @@ final class CarPlayScreenTests: XCTestCase {
     func testNoScreenTextMentionsPhoneOrSettings() {
         var texts = CarPlayScreen.VoiceStatus.allCases.map { CarPlayScreen.voice($0).text }
         texts.append(CarPlayScreen.notSetUp.text)
+        texts.append(CarPlayScreen.choose(choices).text)
         texts += allErrors.map { CarPlayScreen.error($0).text }
         for text in texts {
             for word in ["iphone", "your phone", "the phone", "settings", "open converse"] {

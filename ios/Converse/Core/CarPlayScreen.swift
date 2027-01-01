@@ -1,11 +1,13 @@
 import Foundation
 
 /// What the CarPlay screen shows, derived only from the session's published values.
-/// CarPlay keeps no state of its own. At most three screens exist.
+/// CarPlay keeps no state of its own. At most four screens exist.
 public enum CarPlayScreen: Equatable {
     case voice(VoiceStatus)
     case notSetUp
     case error(SessionError)
+    /// Idle and ready, with the agent's start-screen list to pick from.
+    case choose(StartChoices)
 
     public enum VoiceStatus: String, CaseIterable {
         case ready, connecting, listening, waiting, playing, muted
@@ -29,7 +31,7 @@ public enum CarPlayScreen: Equatable {
     public static let notSetUpText = "Converse isn't set up yet"
 
     public init(state: SessionController.State, isConversationActive: Bool, isMuted: Bool,
-                hasServerAddress: Bool, error: SessionError?) {
+                hasServerAddress: Bool, error: SessionError?, choices: StartChoices? = nil) {
         if isConversationActive {
             if state == .reconnecting {
                 self = .voice(isMuted ? .reconnectingMuted : .reconnecting)
@@ -48,20 +50,22 @@ public enum CarPlayScreen: Equatable {
         }
         if !hasServerAddress { self = .notSetUp; return }
         if let error { self = .error(error); return }
-        self = .voice(state == .connecting ? .connecting : .ready)
+        if state == .connecting { self = .voice(.connecting); return }
+        self = choices.map { .choose($0) } ?? .voice(.ready)
     }
 
     @MainActor
     public init(_ session: SessionController) {
         self.init(state: session.state, isConversationActive: session.isConversationActive,
                   isMuted: session.isMuted, hasServerAddress: session.hasServerAddress,
-                  error: session.error)
+                  error: session.error, choices: session.startChoices)
     }
 
     /// The only text the screen shows besides fixed titles.
     public var text: String {
         switch self {
         case .voice(let status): return status.title
+        case .choose: return VoiceStatus.ready.title
         case .notSetUp: return Self.notSetUpText
         case .error(let error): return error.carPlayText
         }

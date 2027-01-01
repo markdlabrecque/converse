@@ -50,6 +50,14 @@ struct ContentView: View {
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showingSettings) { SettingsView(session: session) }
+        .onAppear { ConverseApp.refreshChoices() }
+        .onChange(of: session.isConversationActive) { _, active in
+            if !active { ConverseApp.refreshChoices() }
+        }
+        .onChange(of: showingSettings) { _, showing in
+            // The server address may have changed.
+            if !showing { ConverseApp.refreshChoices() }
+        }
         .onReceive(session.$error.dropFirst()) { error in
             // A retry can publish the same error before the next render.
             if error != nil { errorOccurrence += 1 }
@@ -185,6 +193,36 @@ struct ContentView: View {
         }
     }
 
+    /// The agent's start-screen list: tapping a row starts with that choice.
+    private func choiceList(_ choices: StartChoices) -> some View {
+        VStack(spacing: 8) {
+            ForEach(Array(choices.rows.enumerated()), id: \.offset) { _, row in
+                switch row {
+                case .choice(let id, let label):
+                    Button { ConverseApp.start(choice: id) } label: {
+                        Text(label)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(ConverseTheme.text)
+                            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .background(RoundedRectangle(cornerRadius: 14).fill(ConverseTheme.raised))
+                    }
+                    .accessibilityLabel("Start with \(label)")
+                case .more(let text):
+                    Button { ConverseApp.start(choice: nil) } label: {
+                        Text(text)
+                            .font(.subheadline)
+                            .foregroundStyle(ConverseTheme.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .padding(.horizontal, 16)
+                    }
+                    .accessibilityLabel("\(text). Starts without a choice.")
+                }
+            }
+        }
+        .disabled(session.state != .ready && session.state != .disconnected)
+    }
+
     @ViewBuilder private var bottomActions: some View {
         if session.isConversationActive {
             VStack(spacing: 8) {
@@ -203,8 +241,16 @@ struct ContentView: View {
             primaryButton("Open Settings", icon: nil) { showingSettings = true }
         } else {
             VStack(spacing: 14) {
+                if !hasConnectionError, let choices = session.startChoices {
+                    choiceList(choices)
+                }
                 primaryButton(hasConnectionError ? "Reconnect and start" : "Start conversation", icon: "mic") {
-                    Task { await ConverseApp.requestConversationStart() }
+                    // Reconnect keeps a choice picked before the failure; Start starts without one.
+                    if hasConnectionError {
+                        Task { await ConverseApp.requestConversationStart() }
+                    } else {
+                        ConverseApp.start(choice: nil)
+                    }
                 }
                 .disabled(session.state != .ready && session.state != .disconnected)
                 if hasConnectionError {

@@ -190,7 +190,20 @@ public final class SessionController: ObservableObject {
     @Published public private(set) var isFinalizing = false
     /// True from Start conversation (once iOS has started the call) until End conversation,
     /// the call ending, a capture failure or disconnect.
-    @Published public private(set) var isConversationActive = false
+    @Published public private(set) var isConversationActive = false {
+        // The start-screen choice lasts one conversation: End, call ended, failures and drops.
+        didSet { if oldValue, !isConversationActive { choice = nil } }
+    }
+    /// The agent's start-screen list; nil leaves the start screen as it was.
+    @Published public private(set) var startChoices: StartChoices?
+    /// The picked choice id, sent as `choice` on the WebSocket URL and kept across reconnects.
+    @Published public private(set) var choice: String?
+    /// The choice the current connection's URL carries.
+    private var connectedChoice: String?
+
+    public func showChoices(_ choices: StartChoices?) { startChoices = choices }
+    /// Picks the choice for the next Start; nil starts without one.
+    public func pick(_ id: String?) { choice = id }
     /// When the current conversation became active; nil whenever `isConversationActive` is false.
     @Published public private(set) var conversationStartedAt: Date?
     /// True while permissions and the speech model are being prepared.
@@ -334,9 +347,14 @@ public final class SessionController: ObservableObject {
             self.error = .invalidURL
             return
         }
-        var items = (components.queryItems ?? []).filter { $0.name != "phone" }
+        var items = (components.queryItems ?? []).filter { $0.name != "phone" && $0.name != "choice" }
         items.append(URLQueryItem(name: "phone", value: phoneIdentifier))
         components.queryItems = items
+        // Fully encoded, so `+`, `&` or `=` in an id reach the server unchanged.
+        if let value = choice?.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
+            components.percentEncodedQueryItems = (components.percentEncodedQueryItems ?? [])
+                + [URLQueryItem(name: "choice", value: value)]
+        }
         guard let url = components.url else {
             log("Invalid WebSocket URL")
             self.error = .invalidURL
@@ -346,6 +364,7 @@ public final class SessionController: ObservableObject {
         connectionID = id
         installDisconnectHandler(connection: id)
         connectedURL = url
+        connectedChoice = choice
         state = .connecting
         connectTimer.schedule(after: Self.connectTimeoutSeconds) { [weak self] in
             Task { @MainActor in self?.connectTimedOut(id) }
@@ -460,6 +479,11 @@ public final class SessionController: ObservableObject {
         return .accepted(Task { @MainActor in
             defer { if isCurrent() { self.startRequestID = nil } }
             guard isCurrent(), !Task.isCancelled else { return }
+            // An idle connection opened for another choice is replaced, keeping this Start.
+            if self.state == .ready, self.connectedChoice != self.choice {
+                self.disconnect()
+                self.startRequestID = id
+            }
             if self.state == .disconnected { await self.connectTransport() }
             guard isCurrent(), self.state == .ready, !Task.isCancelled else { return }
             // The handshake can finish while a system prompt has the scene inactive.

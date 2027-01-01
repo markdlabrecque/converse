@@ -96,6 +96,48 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(transport.url?.absoluteString, expected)
     }
 
+    func testPickedChoiceRidesTheURLAcrossReconnectsAndEndsWithTheConversation() async throws {
+        makeSession()
+        session.serverURL = "ws://100.100.100.100:8080/conversation?token=abc&choice=old"
+        let base = "ws://100.100.100.100:8080/conversation?token=abc&phone=\(session.phoneIdentifier)"
+        let list = StartChoices(json: Data(#"{"choices":[{"id":"c1","label":"Converse"}],"omitted":0}"#.utf8))
+        session.showChoices(list)
+        XCTAssertEqual(session.startChoices, list)
+        session.pick("c1")
+        try await acceptedStart().value
+        XCTAssertTrue(session.isConversationActive)
+        XCTAssertEqual(transport.url?.absoluteString, base + "&choice=c1")
+        await dropConnection()
+        await fireRetry()
+        XCTAssertEqual(transport.connects, 2)
+        XCTAssertEqual(transport.url?.absoluteString, base + "&choice=c1", "A reconnect keeps the choice")
+        XCTAssertEqual(session.choice, "c1")
+
+        session.endConversation()
+        XCTAssertNil(session.choice)
+        XCTAssertEqual(session.state, .ready)
+        try await acceptedStart().value
+        XCTAssertEqual(transport.connects, 3, "The idle connection carried the old choice")
+        XCTAssertEqual(transport.url?.absoluteString, base)
+        XCTAssertTrue(session.isConversationActive)
+
+        session.endConversation()
+        try await acceptedStart().value
+        XCTAssertEqual(transport.connects, 3, "Same choice: the idle connection is reused")
+        XCTAssertTrue(session.isConversationActive)
+    }
+
+    func testPickingAfterConnectReplacesTheIdleConnectionAtStart() async throws {
+        makeSession()
+        await connect()
+        session.pick("a+b&c")
+        try await acceptedStart().value
+        XCTAssertEqual(transport.connects, 2)
+        XCTAssertEqual(transport.url?.absoluteString,
+                       "ws://100.100.100.100:8080/conversation?phone=\(session.phoneIdentifier)&choice=a%2Bb%26c")
+        XCTAssertTrue(session.isConversationActive)
+    }
+
     func testHistoryFullSpeaksThePhraseAndEndsFailedWithoutReconnecting() async throws {
         makeSession()
         await startActive()

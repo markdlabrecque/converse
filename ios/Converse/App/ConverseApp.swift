@@ -55,6 +55,34 @@ struct ConverseApp: App {
         await runtime.session.requestConversationStart(whenActive: waitForActiveScene)
     }
 
+    /// Starts with a start-screen choice, or with none when `choice` is nil.
+    static func start(choice: String?) {
+        runtime.session.pick(choice)
+        Task { await requestConversationStart() }
+    }
+
+    /// Fetches the agent's start-screen list over HTTP; nothing connects or listens. A failure,
+    /// a non-200 answer or an empty list leaves the start screen as it was.
+    static func refreshChoices() {
+        let session = runtime.session
+        guard !session.isConversationActive, let url = StartChoices.url(forServer: session.serverURL) else {
+            session.showChoices(nil)
+            return
+        }
+        Task {
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 5
+            let list: StartChoices?
+            if let (data, response) = try? await URLSession.shared.data(for: request),
+               (response as? HTTPURLResponse)?.statusCode == 200 {
+                list = StartChoices(json: data)
+            } else {
+                list = nil
+            }
+            session.showChoices(list)
+        }
+    }
+
     /// Capture runs whenever a call is active, including in the background and on the lock
     /// screen. Outside a call it still needs the foreground scene. Only called once the
     /// runtime exists, so reading it here does not recurse into its initializer.
