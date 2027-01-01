@@ -2607,6 +2607,12 @@ final class FakeSpeaker: PhraseSpeaker {
         headlines.append(headline)
         completions.append(completion)
     }
+    /// The count of each grouped "N things finished" phrase.
+    private(set) var groups: [Int] = []
+    func speak(finished count: Int, completion: @escaping @MainActor () -> Void) {
+        groups.append(count)
+        completions.append(completion)
+    }
     func stop() {
         stops += 1
         completions = []

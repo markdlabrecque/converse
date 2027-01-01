@@ -58,8 +58,8 @@ final class NewsTests: XCTestCase {
         await settle()
     }
 
-    private func item(_ id: String = "job-1", _ headline: String = "Backup finished") -> URLSessionWebSocketTask.Message {
-        .string(#"{"type":"news.item","id":"\#(id)","headline":"\#(headline)","source":"agent","urgent":false}"#)
+    private func item(_ id: String = "job-1", _ headline: String = "Backup finished", urgent: Bool = false) -> URLSessionWebSocketTask.Message {
+        .string(#"{"type":"news.item","id":"\#(id)","headline":"\#(headline)","source":"agent","urgent":\#(urgent)}"#)
     }
 
     private let reply: [URLSessionWebSocketTask.Message] = [
@@ -158,13 +158,14 @@ final class NewsTests: XCTestCase {
         XCTAssertTrue(speaker.headlines.isEmpty, "Held while playing")
         XCTAssertEqual(tones.plays, [.submitted])
         player.drain()
-        try await waitUntil("first headline") { self.speaker.headlines == ["First"] }
+        try await waitUntil("grouped after the reply") { self.speaker.groups == [2] }
         XCTAssertEqual(session.state, .recording)
         XCTAssertEqual(sent, ["user.text", "user.heard 1"])
-        try await hearHeadline("job-1")
-        XCTAssertEqual(speaker.headlines, ["First", "Second"], "The next item follows at once")
-        try await hearHeadline("job-2")
-        XCTAssertEqual(tones.plays, [.submitted, .chime, .chime])
+        XCTAssertTrue(speaker.headlines.isEmpty, "Two items waiting are grouped")
+        speaker.finishSpeaking()
+        try await waitUntil("both heard") { self.sent.count == 4 }
+        XCTAssertEqual(sent, ["user.text", "user.heard 1", "news.heard job-1", "news.heard job-2"])
+        XCTAssertEqual(tones.plays, [.submitted, .chime])
     }
 
     func testItemWaitsWhileWordsAreInTheUtterance() async throws {
@@ -263,6 +264,176 @@ final class NewsTests: XCTestCase {
         XCTAssertEqual(speaker.phrases, [.historyFull])
         XCTAssertFalse(session.isConversationActive)
         XCTAssertNil(retry.action)
+    }
+
+    // MARK: Urgent news
+
+    private let urgent = "Build broke"
+    private let cancelled = URLSessionWebSocketTask.Message.string(#"{"type":"agent.cancelled"}"#)
+
+    /// A turn whose reply has started playing, still arriving.
+    private func playReply() async throws {
+        player.holdEnd = true
+        await session.submitCapture()
+        try await deliver(reply[0], reply[1])
+        player.onStarted?()
+        await settle()
+        XCTAssertEqual(session.state, .playing)
+    }
+
+    func testUrgentDuringPlaybackCutsTheReply() async throws {
+        try await startListening()
+        try await playReply()
+        player.sentencesStarted = 1
+        let stops = player.stops
+        try await deliver(item("u-1", urgent, urgent: true))
+        XCTAssertEqual(sent, ["user.text", "user.heard 1"], "Cut off like a barge-in")
+        XCTAssertGreaterThan(player.stops, stops)
+        XCTAssertEqual(tones.plays, [.submitted, .chime])
+        XCTAssertEqual(speaker.headlines, [urgent])
+        speaker.finishSpeaking()
+        await settle()
+        XCTAssertEqual(sent, ["user.text", "user.heard 1"], "Not during the cut-off turn")
+        try await deliver(cancelled)
+        try await waitUntil("news.heard") { self.sent.count == 3 }
+        XCTAssertEqual(sent.last, "news.heard u-1")
+    }
+
+    func testUrgentWaitsForADetailsReply() async throws {
+        try await startListening()
+        try await deliver(item())
+        try await hearHeadline()
+        speech.text = "details"
+        player.holdEnd = true
+        await session.submitCapture()
+        try await deliver(reply[0], reply[1])
+        player.onStarted?()
+        try await deliver(item("u-1", urgent, urgent: true), done)
+        XCTAssertEqual(speaker.headlines, ["Backup finished"], "Waits for the details")
+        XCTAssertEqual(sent, ["news.heard job-1", "news.details job-1"])
+        try await waitUntil("end stream pending") { self.player.pendingEnd != nil }
+        player.drain()
+        try await waitUntil("urgent after the reply") { self.speaker.headlines == ["Backup finished", self.urgent] }
+        XCTAssertEqual(sent, ["news.heard job-1", "news.details job-1", "user.heard 1"])
+    }
+
+    func testUrgentWhileWaitingPlaysAtOnceAndHoldsTheReply() async throws {
+        try await startListening()
+        await session.submitCapture()
+        XCTAssertEqual(session.state, .waiting)
+        try await deliver(item("u-1", urgent, urgent: true))
+        XCTAssertEqual(speaker.headlines, [urgent])
+        XCTAssertEqual(tones.plays, [.submitted, .chime])
+        try await deliver(reply[0], reply[1], done)
+        XCTAssertEqual(player.begins, 0, "The reply waits for the headline")
+        XCTAssertEqual(player.enqueues, 0)
+        speaker.finishSpeaking()
+        try await waitUntil("reply played") { self.sent.count == 3 }
+        XCTAssertEqual(player.enqueues, 1)
+        XCTAssertEqual(sent, ["user.text", "user.heard 1", "news.heard u-1"])
+        try await waitUntil("listening") { self.session.state == .recording }
+    }
+
+    func testUrgentDuringWordsPlaysAfterTheUtteranceIsSentBeforeTheReply() async throws {
+        try await startListening()
+        speech.onSpeech?()
+        try await deliver(item("u-1", urgent, urgent: true))
+        XCTAssertTrue(speaker.headlines.isEmpty, "Never over the words being said")
+        await session.submitCapture()
+        XCTAssertEqual(sent, ["user.text"])
+        XCTAssertEqual(session.state, .waiting)
+        XCTAssertEqual(speaker.headlines, [urgent])
+    }
+
+    func testUrgentWhileMutedIsHeldAndPlaysOnUnmute() async throws {
+        try await startListening()
+        await session.submitCapture()
+        call.setMuted(true)
+        try await deliver(item("u-1", urgent, urgent: true))
+        XCTAssertTrue(speaker.headlines.isEmpty)
+        XCTAssertEqual(tones.plays, [.submitted])
+        call.setMuted(false)
+        XCTAssertEqual(speaker.headlines, [urgent])
+        XCTAssertEqual(tones.plays, [.submitted, .chime])
+    }
+
+    func testUrgentPlaysAloneBeforeTheGroup() async throws {
+        try await startListening()
+        speech.onSpeech?()
+        try await deliver(item("a", "First"), item("u-1", urgent, urgent: true), item("b", "Second"))
+        speech.text = ""
+        await session.submitCapture()
+        try await waitUntil("urgent first") { self.speaker.headlines == [self.urgent] }
+        XCTAssertTrue(speaker.groups.isEmpty)
+        try await hearHeadline("u-1")
+        XCTAssertEqual(speaker.groups, [2])
+        speaker.finishSpeaking()
+        try await waitUntil("both heard") { self.sent.count == 3 }
+        XCTAssertEqual(sent, ["news.heard u-1", "news.heard a", "news.heard b"])
+    }
+
+    // MARK: Grouping
+
+    /// Two items arrive while words are being said, then play as one group.
+    private func hearGroup() async throws {
+        speech.onSpeech?()
+        try await deliver(item("a", "First"), item("b", "Second"))
+        speech.text = ""
+        await session.submitCapture()
+        try await waitUntil("group") { self.speaker.groups == [2] }
+        XCTAssertEqual(tones.plays, [.chime])
+        XCTAssertTrue(speaker.headlines.isEmpty)
+        XCTAssertTrue(transport.sent.isEmpty)
+        speaker.finishSpeaking()
+        try await waitUntil("both heard") { self.sent.count == 2 }
+        XCTAssertEqual(sent, ["news.heard a", "news.heard b"])
+    }
+
+    func testTwoItemsAreAnnouncedAsOneGroup() async throws {
+        try await startListening()
+        try await hearGroup()
+        XCTAssertEqual(session.state, .recording)
+    }
+
+    func testDetailsAfterAGroupSendsEachInTurn() async throws {
+        try await startListening()
+        try await hearGroup()
+        speech.text = "Details."
+        await session.submitCapture()
+        XCTAssertEqual(sent, ["news.heard a", "news.heard b", "news.details a"])
+        try await deliver(reply[0], reply[1], done)
+        try await waitUntil("second details") { self.sent.count == 5 }
+        XCTAssertEqual(sent.suffix(2), ["user.heard 1", "news.details b"])
+        XCTAssertEqual(session.state, .waiting)
+        try await deliver(reply[0], reply[1], done)
+        try await waitUntil("listening") { self.session.state == .recording }
+        XCTAssertEqual(sent, ["news.heard a", "news.heard b", "news.details a", "user.heard 1", "news.details b", "user.heard 1"])
+    }
+
+    func testTalkingOverGroupedDetailsStopsTheRest() async throws {
+        try await startListening()
+        try await hearGroup()
+        speech.text = "details"
+        player.holdEnd = true
+        await session.submitCapture()
+        let starts = speech.starts
+        try await deliver(reply[0], reply[1])
+        player.onStarted?()
+        try await waitUntil("overlap capture") { self.speech.starts == starts + 1 }
+        speech.onSpeech?()
+        XCTAssertEqual(session.state, .recording)
+        try await deliver(done)
+        XCTAssertEqual(sent, ["news.heard a", "news.heard b", "news.details a", "user.heard 0"])
+    }
+
+    func testLaterAfterAGroupSendsNothing() async throws {
+        try await startListening()
+        try await hearGroup()
+        speech.text = "later"
+        await session.submitCapture()
+        await settle()
+        XCTAssertEqual(sent, ["news.heard a", "news.heard b"])
+        XCTAssertEqual(session.state, .recording)
     }
 
     // MARK: Validation

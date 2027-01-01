@@ -103,6 +103,28 @@ final class NewsTests: XCTestCase {
         }
     }
 
+    func testSeveralHeardInARowAreAllStoredInOrder() async throws {
+        let agent = NewsAgent()
+        try await withServer(agent) { wire, store in
+            try await wire.send(Self.ready)
+            for (id, headline) in [("a", "First done"), ("b", "Second done"), ("c", "Third done")] {
+                agent.add(id, headline)
+                _ = try await wire.next()
+            }
+            // A grouped announcement: every heard goes out at once, without waiting for storage.
+            for id in ["a", "b", "c"] { try await wire.send(Self.heard(id)) }
+            let stored = try await history(store, reaching: 3)
+            XCTAssertEqual(stored.map(\.content), ["First done", "Second done", "Third done"])
+            try await Self.waitUntil { agent.acks.count == 3 }
+            XCTAssertEqual(Set(agent.acks.map(\.id)), ["a", "b", "c"])
+            try await wire.send(#"{"type":"user.text","text":"hi"}"#)
+            let turnFrames = try await Self.untilDone(wire)
+            XCTAssertEqual(turnFrames.count, 3)
+            try await wire.heard(1)
+            _ = try await history(store, reaching: 5)
+        }
+    }
+
     func testHeardWithFullHistoryStoresNothingAndStillAcknowledges() async throws {
         let agent = NewsAgent()
         let store = try temporaryHistory(maxBytes: 100)
@@ -133,16 +155,18 @@ final class NewsTests: XCTestCase {
             try await wire.send(Self.details("job-42"))
             let frames = try await Self.untilDone(wire)
             XCTAssertEqual(frames.map { $0["type"] as? String },
-                           ["agent.sentence", "agent.audio", "agent.sentence", "agent.audio", "agent.done"])
-            XCTAssertEqual(frames[0]["text"] as? String, "All 3 volumes copied.")
-            try await wire.heard(2)
+                           ["agent.sentence", "agent.audio", "agent.sentence", "agent.audio",
+                            "agent.sentence", "agent.audio", "agent.done"])
+            XCTAssertEqual(frames[0]["text"] as? String, "Backup finished", "The headline comes first")
+            XCTAssertEqual(frames[2]["text"] as? String, "All 3 volumes copied.")
+            try await wire.heard(3)
             var stored = try await history(store, reaching: 1)
-            XCTAssertEqual(stored, [.init(role: .assistant, content: "All 3 volumes copied. Nothing failed.")])
+            XCTAssertEqual(stored, [.init(role: .assistant, content: "Backup finished\nAll 3 volumes copied. Nothing failed.")])
             try await wire.send(Self.details("job-43"))
             _ = try await Self.untilDone(wire)
-            try await wire.heard(1)
+            try await wire.heard(2)
             stored = try await history(store, reaching: 2)
-            XCTAssertEqual(stored.last, .init(role: .assistant, content: "Tests passed. [cut off]"))
+            XCTAssertEqual(stored.last, .init(role: .assistant, content: "Backup finished Tests passed. [cut off]"))
             XCTAssertEqual(agent.replyCount, 0)
             XCTAssertTrue(agent.acks.isEmpty, "Details acknowledge nothing")
         }
