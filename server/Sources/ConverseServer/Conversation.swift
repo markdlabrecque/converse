@@ -81,6 +81,24 @@ enum ConversationProtocol {
         return heard.sentences
     }
 
+    enum NewsFrame: Equatable { case ready, heard(String), details(String) }
+
+    /// Validates `news.ready {}`, `news.heard {id}` or `news.details {id}`, exact keys only; nil otherwise.
+    static func news(from frame: String) -> NewsFrame? {
+        guard frame.utf8.count <= maxFrameBytes,
+              let object = (try? JSONSerialization.jsonObject(with: Data(frame.utf8))) as? [String: Any],
+              let type = object["type"] as? String else { return nil }
+        if type == "news.ready" { return object.count == 1 ? .ready : nil }
+        guard Set(object.keys) == ["type", "id"], let id = object["id"] as? String, AgentChoices.validChoiceID(id) else {
+            return nil
+        }
+        switch type {
+        case "news.heard": return .heard(id)
+        case "news.details": return .details(id)
+        default: return nil
+        }
+    }
+
     /// What history keeps of a reply: the agent's text when every sentence of a complete reply
     /// was heard, otherwise the heard sentences as spoken, marked as cut off.
     static func storedReply(reply: String, spoken: [String], heard: Int, complete: Bool) -> String {
@@ -158,7 +176,8 @@ final class Conversation: @unchecked Sendable {
     private var state = State.idle
     /// A reply waiting for the phone to say how much of it was heard.
     private struct PendingStore {
-        let user: String
+        /// Nil for news details, which store only the assistant message.
+        let user: String?
         let reply: String
         let spoken: [String]
         let complete: Bool
@@ -187,6 +206,10 @@ final class Conversation: @unchecked Sendable {
     private let history: HistoryStore
     /// The start-screen choice; sent on every chat request of this connection.
     private let choice: String?
+    /// News relayed on this connection; dropped when it closes.
+    private var newsBook = NewsBook()
+    /// Reads the agent's news stream after `news.ready`; cancelled when the connection closes.
+    private var newsTask: Task<Void, Never>?
 
     private let openedAt = Date()
     private var turnsCompleted = 0
@@ -272,88 +295,171 @@ final class Conversation: @unchecked Sendable {
     func receive(_ frame: String) {
         socket.eventLoop.preconditionInEventLoop()
         if let heard = try? ConversationProtocol.heard(from: frame) { return heardReceived(heard) }
+        let news = ConversationProtocol.news(from: frame)
+        if news == .ready { return newsReady() }
         // The next turn may follow the heard report before its history is written.
         if state == .storing, queuedText == nil { queuedText = frame; return }
         guard state == .idle else { close(); return }
+        switch news {
+        case .heard(let id): return newsHeard(id)
+        case .details(let id): return newsDetails(id)
+        default: break
+        }
         do {
             let userText = try ConversationProtocol.userText(from: frame)
-            state = .active
-            heardWhileActive = nil
-            failureSent = false
-            // The deadline covers the whole turn: the agent's reply, its speech and agent.done.
-            // A status or reply text from upstream restarts its silent wait, up to the maximum.
-            deadline.start()
             let userBytes = userText.utf8.count
-            let speaker = Speaker(self)
+            let speaker = startTurn()
             // File access runs off the event loop. The file is re-read every turn. One task
             // reads the reply and speaks it, so cancelling it closes the upstream request too.
             turn = Task { [agent, history, phone, logger, discovery, choice] in
-                var reply = ""
-                do {
+                await self.speak(user: userText, speaker: speaker) { onText in
                     let stored = try history.load(phone: phone)
                     let storedBytes = HistoryStore.bytes(stored)
                     guard storedBytes + userBytes <= history.maxBytes else {
                         self.socket.eventLoop.execute { self.historyFull(bytes: storedBytes, messages: stored.count) }
-                        return
+                        return false
                     }
                     logger.info("Turn started", metadata: [
                         "userBytes": "\(userBytes)",
                         "historyMessages": "\(stored.count)", "historyBytes": "\(storedBytes)",
                     ])
-                    var splitter = SentenceSplitter()
-                    // Speech hears a cleaned copy of each sentence; history stores `reply` as written.
-                    var speech = SpeechText()
-                    // Each sentence is spoken as soon as it is complete, before more of the reply is read.
                     let statuses = await discovery?.value ?? false
                     try await agent.reply(
                         to: stored + [ChatMessage(role: .user, content: userText)], statuses: statuses,
                         // Only an endpoint that answered discovery sees the field.
                         choice: statuses ? choice : nil,
-                        onText: { piece in
-                            self.socket.eventLoop.execute { self.upstreamActivity() }
-                            reply += piece
-                            for sentence in splitter.push(piece) {
-                                if let text = speech.clean(sentence) { try await speaker.speak(text) }
-                            }
-                        },
+                        onText: onText,
                         onStatus: { text in
                             // Written in order with the reply's frames; never logged.
                             try await self.write(ConversationProtocol.json(["type": "agent.status", "text": text]),
                                                  before: { self.upstreamActivity() })
                         })
-                    for sentence in splitter.finish() {
-                        if let text = speech.clean(sentence) { try await speaker.speak(text) }
-                    }
-                    let rawHadText = !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    for text in speech.finish(rawHadText: rawHadText) { try await speaker.speak(text) }
-                    try Task.checkCancellation()
-                    let (sentences, chunks, spoken) = try await speaker.finish()
-                    reply = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let check = try history.fits(phone: phone, adding: userBytes + reply.utf8.count)
-                    logger.info("Agent replied", metadata: [
-                        "replyBytes": "\(reply.utf8.count)", "sentences": "\(sentences)",
-                        "historyMessages": "\(check.count)", "historyBytes": "\(check.bytes)",
-                    ])
-                    let done = try ConversationProtocol.json(["type": "agent.done", "sentences": sentences, "chunks": chunks])
-                    guard check.fits else {
-                        // Spoken but not stored: the phone hears the reply, then why the conversation ends.
-                        try await self.write(done)
-                        self.socket.eventLoop.execute { self.historyFull(bytes: check.bytes, messages: check.count) }
-                        return
-                    }
-                    // History is written when the phone reports how much it heard.
-                    let finished = PendingStore(user: userText, reply: reply, spoken: spoken, complete: true)
-                    // The deadline stays active until the phone's socket has accepted agent.done.
-                    try await self.write(done, before: { self.awaitHeard(finished) }, sent: {
-                        self.turnsCompleted += 1
-                        if self.state == .awaitingHeard { self.stopDeadline() }
-                    })
-                } catch {
-                    let cut = PendingStore(user: userText, reply: reply, spoken: await speaker.spoken, complete: false)
-                    await self.turnFailed(error, audioSent: speaker.audioSent, cut: cut)
+                    return true
                 }
             }
         } catch { close() }
+    }
+
+    /// Starts a turn: the deadline covers the whole turn, the reply, its speech and agent.done.
+    /// A status or reply text from upstream restarts its silent wait, up to the maximum.
+    private func startTurn() -> Speaker {
+        state = .active
+        heardWhileActive = nil
+        failureSent = false
+        deadline.start()
+        return Speaker(self)
+    }
+
+    /// Speaks the text `produce` passes to its callback, a sentence as soon as it is complete,
+    /// then sends agent.done and waits for the heard report. `produce` returns false when it
+    /// has ended the turn itself. `user` is nil when only the reply is stored (news details).
+    private func speak(
+        user: String?, speaker: Speaker,
+        produce: (_ onText: (String) async throws -> Void) async throws -> Bool
+    ) async {
+        var reply = ""
+        do {
+            var splitter = SentenceSplitter()
+            // Speech hears a cleaned copy of each sentence; history stores `reply` as written.
+            var speech = SpeechText()
+            guard try await produce({ piece in
+                self.socket.eventLoop.execute { self.upstreamActivity() }
+                reply += piece
+                for sentence in splitter.push(piece) {
+                    if let text = speech.clean(sentence) { try await speaker.speak(text) }
+                }
+            }) else { return }
+            for sentence in splitter.finish() {
+                if let text = speech.clean(sentence) { try await speaker.speak(text) }
+            }
+            let rawHadText = !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            for text in speech.finish(rawHadText: rawHadText) { try await speaker.speak(text) }
+            try Task.checkCancellation()
+            let (sentences, chunks, spoken) = try await speaker.finish()
+            reply = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+            let check = try history.fits(phone: phone, adding: (user?.utf8.count ?? 0) + reply.utf8.count)
+            logger.info("Agent replied", metadata: [
+                "replyBytes": "\(reply.utf8.count)", "sentences": "\(sentences)",
+                "historyMessages": "\(check.count)", "historyBytes": "\(check.bytes)",
+            ])
+            let done = try ConversationProtocol.json(["type": "agent.done", "sentences": sentences, "chunks": chunks])
+            guard check.fits else {
+                // Spoken but not stored: the phone hears the reply, then why the conversation ends.
+                try await write(done)
+                socket.eventLoop.execute { self.historyFull(bytes: check.bytes, messages: check.count) }
+                return
+            }
+            // History is written when the phone reports how much it heard.
+            let finished = PendingStore(user: user, reply: reply, spoken: spoken, complete: true)
+            // The deadline stays active until the phone's socket has accepted agent.done.
+            try await write(done, before: { self.awaitHeard(finished) }, sent: {
+                self.turnsCompleted += 1
+                if self.state == .awaitingHeard { self.stopDeadline() }
+            })
+        } catch {
+            let cut = PendingStore(user: user, reply: reply, spoken: await speaker.spoken, complete: false)
+            await turnFailed(error, audioSent: speaker.audioSent, cut: cut)
+        }
+    }
+
+    // MARK: News
+
+    /// Opts this connection in: reads the agent's news stream while it is open. A repeat is ignored.
+    private func newsReady() {
+        guard newsTask == nil, state != .closed else { return }
+        newsTask = Task { [agent, discovery] in
+            guard await discovery?.value == true else { return }
+            await agent.news { item in
+                try? await self.socket.eventLoop.submit { self.relay(item) }.get()
+            }
+        }
+    }
+
+    private func relay(_ item: NewsItem) {
+        guard state != .closed, newsBook.add(item), let frame = try? ConversationProtocol.json([
+            "type": "news.item", "id": item.id, "headline": item.headline, "source": "agent", "urgent": item.urgent,
+        ]) else { return }
+        logger.info("News relayed", metadata: ["headlineBytes": "\(item.headline.utf8.count)"])
+        send(frame).whenFailure { _ in self.close() }
+    }
+
+    /// Stores the headline as one assistant message, then acknowledges it upstream; with history
+    /// full it stores nothing, still acknowledges, and the phone hears `history.full`.
+    private func newsHeard(_ id: String) {
+        guard let item = newsBook.heard(id) else { return close() }
+        state = .storing
+        logger.info("News heard", metadata: ["headlineBytes": "\(item.headline.utf8.count)"])
+        Task { [history, phone, agent] in
+            let result = Result {
+                try history.append(phone: phone, messages: [ChatMessage(role: .assistant, content: item.headline)], owner: self)
+            }
+            self.socket.eventLoop.execute {
+                guard self.state == .storing else { return }
+                switch result {
+                case .success(true): self.resumeIdle()
+                case .success(false): self.disconnected()
+                case .failure(HistoryError.full(let bytes, let messages)): self.historyFull(bytes: bytes, messages: messages)
+                case .failure(let error): self.fail(error)
+                }
+            }
+            switch result {
+            case .success(true), .failure(HistoryError.full): await agent.acknowledge(news: item.id)
+            default: break
+            }
+        }
+    }
+
+    /// Speaks the item's result (its headline when the result is empty) as a reply, without the agent.
+    private func newsDetails(_ id: String) {
+        guard let item = newsBook.item(id) else { return close() }
+        let speaker = startTurn()
+        logger.info("News details", metadata: ["resultBytes": "\(item.result.utf8.count)"])
+        turn = Task {
+            await self.speak(user: nil, speaker: speaker) { onText in
+                try await onText(item.result.isEmpty ? item.headline : item.result)
+                return true
+            }
+        }
     }
 
     /// Speaks a reply one sentence at a time: a sentence's text and audio are all written before
@@ -482,7 +588,9 @@ final class Conversation: @unchecked Sendable {
             "heard": "\(heard)", "sentences": "\(store.spoken.count)", "cutOff": "\(reply != store.reply)",
         ])
         Task { [history, phone] in
-            let result = Result { valid ? try history.append(phone: phone, user: store.user, reply: reply, owner: self) : true }
+            let messages = (store.user.map { [ChatMessage(role: .user, content: $0)] } ?? [])
+                + [ChatMessage(role: .assistant, content: reply)]
+            let result = Result { valid ? try history.append(phone: phone, messages: messages, owner: self) : true }
             self.socket.eventLoop.execute {
                 guard self.state == .storing else { return }
                 switch result {
@@ -495,18 +603,23 @@ final class Conversation: @unchecked Sendable {
                     self.disconnected()
                 default:
                     if let failure = store.failure { return self.fail(failure) }
-                    self.turn = nil
-                    self.state = .idle
                     if cancelled {
                         let frame = (try? ConversationProtocol.json(["type": "agent.cancelled"])) ?? #"{"type":"agent.cancelled"}"#
                         self.send(frame).whenFailure { _ in self.close() }
                     }
-                    if let next = self.queuedText {
-                        self.queuedText = nil
-                        self.receive(next)
-                    }
+                    self.resumeIdle()
                 }
             }
+        }
+    }
+
+    /// History was written: the connection is idle again and handles a frame that arrived meanwhile.
+    private func resumeIdle() {
+        turn = nil
+        state = .idle
+        if let next = queuedText {
+            queuedText = nil
+            receive(next)
         }
     }
 
@@ -569,6 +682,10 @@ final class Conversation: @unchecked Sendable {
         deadline.stop()
         turn?.cancel()
         turn = nil
+        // Closes the upstream news stream; pending news is dropped.
+        newsTask?.cancel()
+        newsTask = nil
+        newsBook = NewsBook()
     }
 
     func close() {

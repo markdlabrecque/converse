@@ -51,6 +51,8 @@ All five fields are required. Schema: [`news.schema.json`](schemas/news.schema.j
 
 When the stream ends or fails, the server reconnects after 5 s, doubling the wait on each failure up to 60 s, and goes back to 5 s after a successful connection.
 
+The Converse server holds this stream only while an app connection that sent `news.ready` is open, and for now drops `outside` items as it drops malformed ones.
+
 ### Acknowledgement
 
 `POST <base>/converse/events/{id}/ack` with an empty body answers `204`, also for unknown or already acknowledged ids. News that was not acknowledged is sent again on the next connection. With several listeners connected, every listener receives each item and the first ack wins: later acks still get `204`.

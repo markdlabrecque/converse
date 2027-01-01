@@ -45,8 +45,16 @@ News spoken during a conversation without a preceding utterance, such as finishe
 _Avoid_: Notification, push when referring to what is spoken in the conversation
 
 **Headline**:
-The one short line that opens an announcement. The announcement's full result is spoken only when the user asks.
+The one short line that opens an announcement. The announcement's full result is spoken only when the user asks. The server sends it to the phone in `news.item`; once the phone reports it with `news.heard`, history keeps it as one assistant message.
 _Avoid_: Status when referring to finished work
+
+**Pending news**:
+Finished-work news relayed to an opted-in connection whose headline the phone has not yet reported heard. A connection holds at most 20 and drops them when it closes.
+_Avoid_: Queue, inbox
+
+**Details**:
+An announcement's full result, spoken as a reply without asking the agent when the user asks for it (`news.details`).
+_Avoid_: Result when referring to what is spoken, expansion
 
 **Status**:
 A short line saying what the agent is doing while a turn is still waiting.
