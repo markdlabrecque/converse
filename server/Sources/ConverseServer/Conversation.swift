@@ -185,6 +185,8 @@ final class Conversation: @unchecked Sendable {
     /// The phone's lowercased UUID; its history lives in `history`, not in this object.
     private let phone: String
     private let history: HistoryStore
+    /// The start-screen choice; sent on every chat request of this connection.
+    private let choice: String?
 
     private let openedAt = Date()
     private var turnsCompleted = 0
@@ -205,7 +207,7 @@ final class Conversation: @unchecked Sendable {
 
     init(
         socket: WebSocket, timeout: TimeAmount, max: TimeAmount? = nil, agent: any Agent,
-        phone: String, history: HistoryStore,
+        phone: String, history: HistoryStore, choice: String? = nil,
         logger: Logger = Logger(label: "converse.conversation"),
         synthesize: @escaping SynthesizeStream,
         consume: ConsumePCM? = nil,
@@ -219,6 +221,7 @@ final class Conversation: @unchecked Sendable {
         self.agent = agent
         self.phone = phone
         self.history = history
+        self.choice = choice
         self.synthesize = consume ?? { text, consumer in
             for try await piece in try await synthesize(text) {
                 try Task.checkCancellation()
@@ -284,7 +287,7 @@ final class Conversation: @unchecked Sendable {
             let speaker = Speaker(self)
             // File access runs off the event loop. The file is re-read every turn. One task
             // reads the reply and speaks it, so cancelling it closes the upstream request too.
-            turn = Task { [agent, history, phone, logger, discovery] in
+            turn = Task { [agent, history, phone, logger, discovery, choice] in
                 var reply = ""
                 do {
                     let stored = try history.load(phone: phone)
@@ -304,6 +307,8 @@ final class Conversation: @unchecked Sendable {
                     let statuses = await discovery?.value ?? false
                     try await agent.reply(
                         to: stored + [ChatMessage(role: .user, content: userText)], statuses: statuses,
+                        // Only an endpoint that answered discovery sees the field.
+                        choice: statuses ? choice : nil,
                         onText: { piece in
                             self.socket.eventLoop.execute { self.upstreamActivity() }
                             reply += piece
@@ -622,15 +627,28 @@ func configure(
         guard let value = req.query[String.self, at: "phone"], let phone = HistoryStore.phoneKey(value) else {
             throw Abort(.badRequest, reason: "query item phone must be a UUID")
         }
+        // An invalid choice is dropped and the connection still starts.
+        var choice = req.query[String.self, at: "choice"]
+        if let value = choice, !AgentChoices.validChoiceID(value) {
+            req.logger.info("Choice dropped", metadata: ["bytes": "\(value.utf8.count)"])
+            choice = nil
+        }
         let response = Response(status: .switchingProtocols)
-        response.upgrader = ConversationUpgrader { socket in
+        response.upgrader = ConversationUpgrader { [choice] socket in
             _ = Conversation(
                 socket: socket, timeout: config.turnTimeout, max: config.turnMax, agent: agent,
-                phone: phone, history: historyStore, logger: app.logger,
+                phone: phone, history: historyStore, choice: choice, logger: app.logger,
                 synthesize: streamAudio,
                 consume: consumeAudio
             )
         }
         return response
+    }
+    // The agent's start-screen list for the app; an empty list when it offers none.
+    app.get("v1", "choices") { _ -> Response in
+        let list = await agent.choices() ?? .empty
+        var headers = HTTPHeaders()
+        headers.contentType = .json
+        return Response(status: .ok, headers: headers, body: .init(data: try JSONEncoder().encode(list)))
     }
 }

@@ -4,10 +4,11 @@ import ConverseCore
 import OSLog
 import UIKit
 
-/// CarPlay scene for the voice-based conversational category. Three templates at most:
-/// the voice control template, a not-set-up screen and an error screen, each installed as the
-/// root (depth 1). Only the Ready screen's Start button and the error screen's Try again start a
-/// conversation; opening Converse on CarPlay does not.
+/// CarPlay scene for the voice-based conversational category. Four templates at most:
+/// the voice control template, a list of the agent's start choices, a not-set-up screen and an
+/// error screen, each installed as the root (depth 1). Only the Ready screen's Start button, a
+/// choice row or Start on the list, and the error screen's Try again start a conversation;
+/// opening Converse on CarPlay does not.
 ///
 /// The voice control template is installed as the root, not presented: CarPlay Simulator
 /// (Xcode 27.2, iPhone 17 on iOS 27.2.1) accepted it as the root on December 11, 2026.
@@ -30,6 +31,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.render() }
         render()
+        ConverseApp.refreshChoices()
         // Connecting never starts listening: CarPlay Simulator reopened Converse by itself when
         // CarPlay reconnected, so only the Start button (or Try again) starts a conversation.
     }
@@ -43,8 +45,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         // The conversation is left running; the phone's call UI still offers End.
     }
 
-    private func startIfIdle(reason: String) {
+    /// `pick` replaces the choice first: nil starts without one. Try again keeps it.
+    private func startIfIdle(reason: String, pick: Bool = false, choice: String? = nil) {
         guard session.hasServerAddress, !session.isConversationActive else { return }
+        if pick { session.pick(choice) }
         Task {
             let result = await ConverseApp.requestConversationStart()
             Self.log.notice("Start from CarPlay (\(reason, privacy: .public)): \(String(describing: result), privacy: .public)")
@@ -57,11 +61,20 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         guard let interfaceController else { return }
         let screen = CarPlayScreen(session)
         guard screen != shown else { return }
+        // Back to Ready after a conversation: the agent's list may have changed.
+        if Self.isConversation(shown), !Self.isConversation(screen) {
+            ConverseApp.refreshChoices()
+        }
         shown = screen
-        Self.log.notice("Screen \(String(describing: screen), privacy: .public)")
+        // Choice labels are never logged.
+        var name = String(describing: screen)
+        if case .choose(let choices) = screen { name = "choose(\(choices.rows.count) rows)" }
+        Self.log.notice("Screen \(name, privacy: .public)")
         switch screen {
         case .voice(let status):
             showVoice(status, on: interfaceController)
+        case .choose(let choices):
+            setRoot(choiceList(choices), on: interfaceController)
         case .notSetUp:
             setRoot(information(title: "Converse", detail: CarPlayScreen.notSetUpText, actions: []),
                     on: interfaceController)
@@ -85,6 +98,44 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         controller.setRootTemplate(template, animated: false) { ok, error in
             Self.log.notice("Voice control as root (\(status.rawValue, privacy: .public)): \(ok, privacy: .public) \(String(describing: error), privacy: .public)")
         }
+    }
+
+    /// Whether the screen belongs to a running conversation.
+    private static func isConversation(_ screen: CarPlayScreen?) -> Bool {
+        guard case .voice(let status) = screen else { return false }
+        return status != .ready && status != .connecting
+    }
+
+    /// The agent's start choices as a list (still depth 1). A choice row starts with that choice;
+    /// the more row and Start start without one.
+    private func choiceList(_ choices: StartChoices) -> CPListTemplate {
+        let items = choices.rows.map { row -> CPListItem in
+            let item: CPListItem
+            let choice: String?
+            switch row {
+            case .choice(let id, let label):
+                item = CPListItem(text: label, detailText: nil)
+                choice = id
+            case .more(let text):
+                item = CPListItem(text: text, detailText: nil)
+                choice = nil
+            }
+            item.handler = { [weak self] _, completion in
+                // CarPlay may call list handlers off the main thread.
+                Task { @MainActor in
+                    self?.startIfIdle(reason: choice == nil ? "more row" : "choice row", pick: true, choice: choice)
+                    completion()
+                }
+            }
+            return item
+        }
+        let template = CPListTemplate(title: "Converse", sections: [CPListSection(items: items)])
+        template.trailingNavigationBarButtons = [
+            CPBarButton(title: "Start") { [weak self] _ in
+                Task { @MainActor in self?.startIfIdle(reason: "list start", pick: true) }
+            },
+        ]
+        return template
     }
 
     private func setRoot(_ template: CPTemplate, on controller: CPInterfaceController) {
@@ -120,7 +171,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         switch status {
         case .ready:
             // After End, the next conversation needs its own explicit start.
-            return [button("mic.fill") { [weak self] in self?.startIfIdle(reason: "start button") }]
+            return [button("mic.fill") { [weak self] in self?.startIfIdle(reason: "start button", pick: true) }]
         case .connecting:
             return []
         case .listening, .waiting, .playing, .muted, .reconnecting, .reconnectingMuted:

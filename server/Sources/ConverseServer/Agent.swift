@@ -21,6 +21,13 @@ protocol Agent: Sendable {
         to history: [ChatMessage], statuses: Bool,
         onText: (String) async throws -> Void, onStatus: (String) async throws -> Void
     ) async throws
+    /// As `reply(to:statuses:onText:onStatus:)`; a non-nil `choice` goes to the agent as `converse_choice`.
+    func reply(
+        to history: [ChatMessage], statuses: Bool, choice: String?,
+        onText: (String) async throws -> Void, onStatus: (String) async throws -> Void
+    ) async throws
+    /// The choices the agent offers before a conversation starts; nil when it offers none.
+    func choices() async -> AgentChoices?
 }
 
 extension Agent {
@@ -37,6 +44,38 @@ extension Agent {
         onText: (String) async throws -> Void, onStatus: (String) async throws -> Void
     ) async throws {
         try await reply(to: history, onText: onText)
+    }
+
+    /// An agent without choices ignores the choice.
+    func reply(
+        to history: [ChatMessage], statuses: Bool, choice: String?,
+        onText: (String) async throws -> Void, onStatus: (String) async throws -> Void
+    ) async throws {
+        try await reply(to: history, statuses: statuses, onText: onText, onStatus: onStatus)
+    }
+
+    func choices() async -> AgentChoices? { nil }
+}
+
+/// `GET <base>/converse/choices` as protocol/README.md describes it.
+struct AgentChoices: Codable, Equatable, Sendable {
+    struct Choice: Codable, Equatable, Sendable { var id: String; var label: String }
+    var choices: [Choice]
+    var omitted: Int
+
+    static let empty = AgentChoices(choices: [], omitted: 0)
+
+    /// At most 12 choices, valid ids, labels of 1 to 40 Unicode scalars and not blank, `omitted` 0 or more.
+    var valid: Bool {
+        choices.count <= 12 && omitted >= 0 && choices.allSatisfy { choice in
+            Self.validChoiceID(choice.id) && (1...40).contains(choice.label.unicodeScalars.count)
+                && !choice.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    /// 1 to 64 printable ASCII characters without spaces (`^[!-~]{1,64}$`).
+    static func validChoiceID(_ id: String) -> Bool {
+        (1...64).contains(id.unicodeScalars.count) && id.unicodeScalars.allSatisfy { (0x21...0x7E).contains($0.value) }
     }
 }
 
@@ -103,6 +142,8 @@ struct OpenAIChatAgent: Agent {
         var model: String
         var messages: [Message]
         var stream: Bool
+        /// Left out of the body when nil.
+        var converse_choice: String?
     }
 
     func reply(to history: [ChatMessage]) async throws -> String {
@@ -136,12 +177,44 @@ struct OpenAIChatAgent: Agent {
         }
     }
 
+    /// `GET {base}/converse/choices` after discovery: nil on 404, a failure or an invalid list.
+    /// Logs a status code, error type or byte size only, never the content.
+    func choices() async -> AgentChoices? {
+        guard await discover() else { return nil }
+        var request = HTTPClientRequest(url: config.baseURL + "/converse/choices")
+        if let key = config.apiKey { request.headers.add(name: "authorization", value: "Bearer \(key)") }
+        do {
+            let response = try await http.execute(request, timeout: .seconds(5))
+            if response.status == .notFound { return nil }
+            guard response.status == .ok else {
+                logger.warning("Agent choices failed", metadata: ["status": "\(response.status.code)"])
+                return nil
+            }
+            let body = try await response.body.collect(upTo: 16 << 10)
+            guard let list = try? JSONDecoder().decode(AgentChoices.self, from: Data(body.readableBytesView)), list.valid else {
+                logger.warning("Agent choices dropped", metadata: ["bytes": "\(body.readableBytes)"])
+                return nil
+            }
+            return list
+        } catch {
+            logger.warning("Agent choices failed", metadata: ["error": "\(type(of: error))"])
+            return nil
+        }
+    }
+
     func reply(to history: [ChatMessage], onText: (String) async throws -> Void) async throws {
         try await reply(to: history, statuses: false, onText: onText, onStatus: { _ in })
     }
 
     func reply(
         to history: [ChatMessage], statuses: Bool,
+        onText: (String) async throws -> Void, onStatus: (String) async throws -> Void
+    ) async throws {
+        try await reply(to: history, statuses: statuses, choice: nil, onText: onText, onStatus: onStatus)
+    }
+
+    func reply(
+        to history: [ChatMessage], statuses: Bool, choice: String?,
         onText: (String) async throws -> Void, onStatus: (String) async throws -> Void
     ) async throws {
         let messages = [ChatMessage(role: .system, content: AgentConfig.systemPrompt)] + history
@@ -152,7 +225,8 @@ struct OpenAIChatAgent: Agent {
         request.body = .bytes(try JSONEncoder().encode(Request(
             model: config.model,
             messages: messages.map { .init(role: $0.role.rawValue, content: $0.content) },
-            stream: true
+            stream: true,
+            converse_choice: choice
         )))
         let response = try await http.execute(request, timeout: requestTimeout)
         guard response.status == .ok else { throw AgentError.http(status: response.status.code) }
