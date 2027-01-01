@@ -1,5 +1,7 @@
 # Hermes tool-stop confirmation: bounded evidence spike
 
+> **Historical.** This document is kept for the record. Hermes is no longer the reference adapter: the current reference adapter is Pi, through [pi-voice-mode](https://github.com/markdlabrecque/pi-voice-mode); see [the Pi section of the server README](../server/README.md#pi-reference-adapter).
+
 For [issue 80](https://github.com/markdlabrecque/converse/issues/80), under [epic 61](https://github.com/markdlabrecque/converse/issues/61). Documentation and synthetic evidence only. **Research accepted via PR 81; H0 and runtime dependants remain gated.**
 
 ## Current disposition — evidence retained, core delivery plan superseded

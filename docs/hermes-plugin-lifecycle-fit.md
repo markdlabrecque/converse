@@ -1,5 +1,7 @@
 # Hermes plugin lifecycle fit: a core-owned boundary, not a wrapper certificate
 
+> **Historical.** This document is kept for the record. Hermes is no longer the reference adapter: the current reference adapter is Pi, through [pi-voice-mode](https://github.com/markdlabrecque/pi-voice-mode); see [the Pi section of the server README](../server/README.md#pi-reference-adapter).
+
 Assessment for [issue 82](https://github.com/markdlabrecque/converse/issues/82), under [epic 61](https://github.com/markdlabrecque/converse/issues/61). **Documentation-only recommendation for coordinator review. No implementation or runtime unblock.** Four-hour human-equivalent bounded assessment: source/API mapping 2h, first-slice specification 1h, checks/review 1h; not a second broad stop spike.
 
 ## Current disposition — historical core recommendation superseded

@@ -1,0 +1,16 @@
+{
+  "name": "converse-e2e-pi",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end check of Converse against the pi-voice-mode reference adapter",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test pi-adapter.test.mjs"
+  },
+  "dependencies": {
+    "@earendil-works/pi-roam": "1.12.0",
+    "ajv": "8.21.0"
+  }
+}

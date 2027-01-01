@@ -1,6 +1,8 @@
 # Basic Hermes integration: owner live checklist
 
-**Deferred and untested.** This checklist is retained for reference only. Do not run it as part of [server and iOS completion](development.md#current-priority-finish-the-server-and-ios-app). If the [owner live check](https://github.com/markdlabrecque/converse/issues/95) is separately resumed, run it on a physical iPhone. Follow the [Hermes setup](../server/README.md#hermes) on the Linux development machine, using the existing Hermes configuration and the Kokoro sidecar. Use harmless, non-sensitive utterances; Hermes shares memory with the main agent and may retain conversation history. Record outcomes and timings only, not transcripts, audio, keys, or network identifiers. Leave unrun or inconclusive rows Pending.
+> **Historical.** This document is kept for the record. Hermes is no longer the reference adapter: the current reference adapter is Pi, through [pi-voice-mode](https://github.com/markdlabrecque/pi-voice-mode); see [the Pi section of the server README](../server/README.md#pi-reference-adapter).
+
+**Deferred and untested.** This checklist is retained for reference only. Do not run it as part of [server and iOS completion](development.md#current-priority-finish-the-server-and-ios-app). If the [owner live check](https://github.com/markdlabrecque/converse/issues/95) is separately resumed, run it on a physical iPhone. Follow the [Hermes setup](../server/README.md#hermes-historical) on the Linux development machine, using the existing Hermes configuration and the Kokoro sidecar. Use harmless, non-sensitive utterances; Hermes shares memory with the main agent and may retain conversation history. Record outcomes and timings only, not transcripts, audio, keys, or network identifiers. Leave unrun or inconclusive rows Pending.
 
 | Procedure | Expected | Result |
 | --- | --- | --- |

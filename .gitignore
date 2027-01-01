@@ -10,3 +10,6 @@ xcuserdata/
 # inflow run data
 .claude/inflow-runs/
 .claude/worktrees/
+
+# Pi adapter checkout used by the e2e/pi harness
+.pi-voice-mode/
